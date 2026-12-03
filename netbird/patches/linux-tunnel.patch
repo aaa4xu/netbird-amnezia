@@ -1,0 +1,107 @@
+diff --git a/client/iface/device/device_kernel_unix.go b/client/iface/device/device_kernel_unix.go
+index 240154f81..9b92abcd5 100644
+--- a/client/iface/device/device_kernel_unix.go
++++ b/client/iface/device/device_kernel_unix.go
+@@ -4,8 +4,8 @@ package device
+ 
+ import (
+ 	"context"
++	"errors"
+ 	"fmt"
+-	"net"
+ 
+ 	"github.com/pion/transport/v3"
+ 	log "github.com/sirupsen/logrus"
+@@ -29,7 +29,6 @@ type TunKernelDevice struct {
+ 	transportNet transport.Net
+ 
+ 	link       *wgLink
+-	udpMuxConn net.PacketConn
+ 	udpMux     *udpmux.UniversalUDPMuxDefault
+ 	configurer WGConfigurer
+ }
+@@ -112,7 +111,6 @@ func (t *TunKernelDevice) Up() (*udpmux.UniversalUDPMuxDefault, error) {
+ 	}
+ 	mux := udpmux.NewUniversalUDPMuxDefault(bindParams)
+ 	go mux.ReadFromConn(t.ctx)
+-	t.udpMuxConn = rawSock
+ 	t.udpMux = mux
+ 
+ 	log.Debugf("device is ready to use: %s", t.name)
+@@ -137,20 +135,21 @@ func (t *TunKernelDevice) Close() error {
+ 		closErr = err
+ 	}
+ 
++	return errors.Join(closErr, t.closeNetworking())
++}
++
++func (t *TunKernelDevice) closeNetworking() error {
++	var closErr error
+ 	if t.configurer != nil {
+ 		t.configurer.Close()
+ 	}
+-
+ 	if t.udpMux != nil {
+ 		if err := t.udpMux.Close(); err != nil {
+ 			log.Debugf("failed to close udp mux: %s", err)
+ 			closErr = err
+ 		}
+ 
+-		if err := t.udpMuxConn.Close(); err != nil {
+-			log.Debugf("failed to close udp mux connection: %s", err)
+-			closErr = err
+-		}
++		t.udpMux = nil
+ 	}
+ 
+ 	return closErr
+diff --git a/client/iface/iface_new_linux.go b/client/iface/iface_new_linux.go
+index 2465130e6..a1935eb26 100644
+--- a/client/iface/iface_new_linux.go
++++ b/client/iface/iface_new_linux.go
+@@ -5,7 +5,6 @@ package iface
+ import (
+ 	"errors"
+ 
+-	"github.com/netbirdio/netbird/client/iface/bind"
+ 	"github.com/netbirdio/netbird/client/iface/device"
+ 	"github.com/netbirdio/netbird/client/iface/netstack"
+ 	"github.com/netbirdio/netbird/client/iface/wgproxy"
+@@ -14,29 +13,14 @@ import (
+ // NewWGIFace Creates a new WireGuard interface instance
+ func NewWGIFace(opts WGIFaceOpts) (*WGIface, error) {
+ 	if netstack.IsEnabled() {
+-		iceBind := bind.NewICEBind(opts.TransportNet, opts.Address, opts.MTU)
+-		return &WGIface{
+-			tun:            device.NewNetstackDevice(opts.IFaceName, opts.Address, opts.WGPort, opts.WGPrivKey, opts.MTU, iceBind, netstack.ListenAddr()),
+-			userspaceBind:  true,
+-			wgProxyFactory: wgproxy.NewUSPFactory(iceBind, opts.MTU),
+-		}, nil
++		return nil, errors.New("AmneziaWG on Linux currently requires a TUN interface")
+ 	}
+-
+-	if device.WireGuardModuleIsLoaded() {
+-		return &WGIface{
+-			tun:            device.NewKernelDevice(opts.IFaceName, opts.Address, opts.WGPort, opts.WGPrivKey, opts.MTU, opts.TransportNet),
+-			wgProxyFactory: wgproxy.NewKernelFactory(opts.WGPort, opts.MTU),
+-		}, nil
+-	}
+-
+-	if device.ModuleTunIsLoaded() {
+-		iceBind := bind.NewICEBind(opts.TransportNet, opts.Address, opts.MTU)
+-		return &WGIface{
+-			tun:            device.NewTunDevice(opts.IFaceName, opts.Address, opts.WGPort, opts.WGPrivKey, opts.MTU, iceBind),
+-			userspaceBind:  true,
+-			wgProxyFactory: wgproxy.NewUSPFactory(iceBind, opts.MTU),
+-		}, nil
++	settings, err := device.AmneziaSettings(opts.Amnezia, opts.MTU)
++	if err != nil {
++		return nil, err
+ 	}
+-
+-	return nil, errors.New("tun module not available")
++	return &WGIface{
++		tun:            device.NewAmneziaDevice(opts.IFaceName, opts.Address, opts.WGPort, opts.WGPrivKey, opts.MTU, opts.TransportNet, settings),
++		wgProxyFactory: wgproxy.NewKernelFactory(opts.WGPort, opts.MTU),
++	}, nil
+ }

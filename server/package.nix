@@ -6,7 +6,7 @@ pkgs.buildGo126Module (finalAttrs: {
   src = netbird-src;
   patches = [ ../netbird/patches/management-awg-profile.patch ];
   patchFlags = [ "-p1" "--fuzz=0" ];
-  vendorHash = "sha256-YIYADNTME27a1oFoqVxKSN9UgqSXPn8l5Ld0aoKxTvA=";
+  vendorHash = import ../netbird/vendor-hash.nix;
   subPackages = [ "combined" ];
   env.CGO_ENABLED = "1"; # SQLite
   tags = [ "netgo" "osusergo" ];

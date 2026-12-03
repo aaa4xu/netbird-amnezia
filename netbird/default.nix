@@ -22,6 +22,7 @@ pkgs.applyPatches {
   patches = [
     ./patches/management-profile.patch
     ./patches/userspace-forwarding.patch
+    ./patches/linux-tunnel.patch
     ./patches/android-tunnel.patch
   ];
   patchFlags = [ "-p1" "--fuzz=0" ];
