@@ -27,9 +27,34 @@ paths and builds the missing ones. The final APK is built for each run number.
   Restrict both environments to the `main` branch.
 
 Android CI compiles an unsigned release APK and runs the AWG Go tests on an
-Android emulator. On a successful push to `main`, a separate runner signs the
+Android emulator, then runs the cross-platform test below on the same emulator.
+On a successful push to `main`, a separate runner signs the
 APK and publishes it with its SHA-256 checksum as a GitHub prerelease.
 The tag and version name are `android-<versionCode>`, with `versionCode` equal
 to 10000 plus the Android CI run number. Retry the original failed run to
 complete the same release. The manual **Build Android APK** workflow still
 produces a debug APK without signing secrets.
+
+## Server, Linux and Android end-to-end test
+
+The test starts the flake's combined server and Linux daemon in separate
+containers on a private bridge. It boots a fresh Management account, enrolls
+Linux via the CLI and the Android app via its setup-key screen, and waits for
+the Management API to report two distinct online peers. Each client then
+pings the other's Management-assigned address, bound to its VPN interface.
+CI installs the release APK signed with a disposable test key.
+
+To reproduce on x86_64 Linux with Docker (or rootful Podman), `/dev/net/tun`,
+`adb`, Bash, curl, jq, OpenSSL and Python 3, start a **disposable** API 35
+phone emulator with NetBird uninstalled. Run from the repository root:
+
+```sh
+nix build --impure --file ci/e2e/image.nix -o result-image
+docker load -i result-image
+nix build .#android-client -o result-apk
+ANDROID_SERIAL=emulator-5554 bash ci/e2e/run.sh result-apk/netbird-debug.apk
+```
+
+For Podman use `podman load` and set `CONTAINER_ENGINE=podman`. The bridge
+address must be reachable from the host and the emulator. Each run removes
+its containers, network and test app, including on failure.
