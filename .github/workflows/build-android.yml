@@ -1,0 +1,33 @@
+name: Build Android APK
+
+on: workflow_dispatch
+
+permissions:
+  contents: read
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+
+      - name: Build debug APK
+        uses: docker://nixos/nix:2.36.0@sha256:746280551ddc1c72177d1a597c05eacac86dfaa18d5d649bf86411278bcd5470
+        env:
+          NIX_CONFIG: |
+            experimental-features = nix-command flakes
+            access-tokens = github.com=${{ github.token }}
+        with:
+          entrypoint: sh
+          args: >-
+            -ec "nix build --no-update-lock-file path:.#android-client --out-link /tmp/android
+            && cp /tmp/android/netbird-debug.apk ."
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: netbird-android-debug
+          path: netbird-debug.apk
+          if-no-files-found: error
+          compression-level: 0

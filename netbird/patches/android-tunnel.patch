@@ -1,0 +1,317 @@
+diff --git a/client/iface/bind/ice_bind.go b/client/iface/bind/ice_bind.go
+index 9faa781..e1d1a09 100644
+--- a/client/iface/bind/ice_bind.go
++++ b/client/iface/bind/ice_bind.go
+@@ -48,6 +48,7 @@ func (rc receiverCreator) CreateReceiverFn(pc wgbackend.BatchReader, conn *net.U
+ // without port, in the format of 127.1.x.x where x.x is the last two octets of the peer address. We try to avoid to
+ // use the port because in the Send function the wgConn.Endpoint the port info is not exported.
+ type ICEBind struct {
++	amnezia bool
+ 	*wgbackend.StdNetBind
+ 
+ 	transportNet transport.Net
+@@ -73,6 +74,13 @@ type ICEBind struct {
+ 	ipv6Conn *net.UDPConn
+ }
+ 
++// NewAmneziaICEBind shares UDP sockets with ICE without inspecting AWG headers.
++func NewAmneziaICEBind(network transport.Net, address wgaddr.Address, mtu uint16) *ICEBind {
++	b := NewICEBind(network, address, mtu)
++	b.amnezia = true
++	return b
++}
++
+ func NewICEBind(transportNet transport.Net, address wgaddr.Address, mtu uint16) *ICEBind {
+ 	b, _ := wgbackend.NewStdNetBind().(*wgbackend.StdNetBind)
+ 	ib := &ICEBind{
+@@ -275,7 +283,7 @@ func (s *ICEBind) createReceiverFn(pc wgbackend.BatchReader, conn *net.UDPConn,
+ 			}
+ 			addrPort := msg.Addr.(*net.UDPAddr).AddrPort()
+ 
+-			if isTransportPkg(msg.Buffers, msg.N) {
++			if !s.amnezia && isTransportPkg(msg.Buffers, msg.N) {
+ 				s.activityRecorder.record(addrPort)
+ 			}
+ 
+@@ -329,12 +337,23 @@ func (s *ICEBind) filterOutStunMessages(buffers [][]byte, n int, addr net.Addr)
+ 		}
+ 		pkt := buffers[i][:n]
+ 
+-		if isWireGuardMsg(pkt) || !stun.IsMessage(pkt) {
++		if !stun.IsMessage(pkt) {
++			continue
++		}
++		if s.amnezia {
++			// A cookie alone can occur in random AWG padding. Check the STUN envelope.
++			if pkt[0]&0xc0 != 0 || n%4 != 0 || int(binary.BigEndian.Uint16(pkt[2:4])) != n-20 {
++				continue
++			}
++		} else if isWireGuardMsg(pkt) {
+ 			continue
+ 		}
+ 
+ 		msg, err := s.parseSTUNMessage(pkt)
+ 		if err != nil {
++			if s.amnezia {
++				continue
++			}
+ 			buffers[i] = []byte{}
+ 			return true, err
+ 		}
+@@ -378,11 +397,14 @@ func (c *ICEBind) receiveRelayed(buffs [][]byte, sizes []int, eps []wgbackend.En
+ 		if !ok {
+ 			return 0, net.ErrClosed
+ 		}
++		if len(msg.Buffer) > len(buffs[0]) {
++			return 0, fmt.Errorf("relayed datagram exceeds receive buffer")
++		}
+ 		copy(buffs[0], msg.Buffer)
+ 		sizes[0] = len(msg.Buffer)
+ 		eps[0] = wgbackend.Endpoint(msg.Endpoint)
+ 
+-		if isTransportPkg(buffs, sizes[0]) {
++		if !c.amnezia && isTransportPkg(buffs, sizes[0]) {
+ 			if ep, ok := eps[0].(*Endpoint); ok {
+ 				c.activityRecorder.record(ep.AddrPort)
+ 			}
+diff --git a/client/iface/configurer/allowedips.go b/client/iface/configurer/allowedips.go
+index 08a766e..368b73a 100644
+--- a/client/iface/configurer/allowedips.go
++++ b/client/iface/configurer/allowedips.go
+@@ -1,4 +1,4 @@
+-//go:build (linux && !android) || freebsd
++//go:build linux || freebsd
+ 
+ package configurer
+ 
+diff --git a/client/iface/configurer/kernel_unix.go b/client/iface/configurer/kernel_unix.go
+index afe1300..e53ba50 100644
+--- a/client/iface/configurer/kernel_unix.go
++++ b/client/iface/configurer/kernel_unix.go
+@@ -1,4 +1,4 @@
+-//go:build (linux && !android) || freebsd
++//go:build linux || freebsd
+ 
+ package configurer
+ 
+@@ -139,6 +139,10 @@ func (c *KernelConfigurer) RemoveEndpointAddress(peerKey string) error {
+ 		return err
+ 	}
+ 
++	return c.clearPeerEndpoint(peerKeyParsed, nil)
++}
++
++func (c *KernelConfigurer) clearPeerEndpoint(peerKeyParsed wgtypes.Key, psk *wgtypes.Key) error {
+ 	allowedIPs, err := c.peerAllowedIPs(peerKeyParsed)
+ 	if err != nil {
+ 		return err
+@@ -150,11 +154,12 @@ func (c *KernelConfigurer) RemoveEndpointAddress(peerKey string) error {
+ 	}
+ 
+ 	if err := c.configure(wgtypes.Config{Peers: []wgtypes.PeerConfig{removePeerCfg}}); err != nil {
+-		return fmt.Errorf("remove peer %s from interface %s: %w", peerKey, c.deviceName, err)
++		return fmt.Errorf("remove peer %s from interface %s: %w", peerKeyParsed, c.deviceName, err)
+ 	}
+ 
+ 	reAddPeerCfg := wgtypes.PeerConfig{
+ 		PublicKey:         peerKeyParsed,
++		PresharedKey:      psk,
+ 		AllowedIPs:        prefixesToIPNets(allowedIPs),
+ 		ReplaceAllowedIPs: true,
+ 	}
+@@ -163,7 +168,7 @@ func (c *KernelConfigurer) RemoveEndpointAddress(peerKey string) error {
+ 		c.allowedIPs.forget(peerKeyParsed)
+ 		return fmt.Errorf(
+ 			"re-add peer %s to interface %s with allowed IPs %v: %w",
+-			peerKey, c.deviceName, allowedIPs, err,
++			peerKeyParsed, c.deviceName, allowedIPs, err,
+ 		)
+ 	}
+ 
+diff --git a/client/iface/device/device_android.go b/client/iface/device/device_android.go
+index 0c6b1c0..8c94dbc 100644
+--- a/client/iface/device/device_android.go
++++ b/client/iface/device/device_android.go
+@@ -4,8 +4,10 @@ package device
+ 
+ import (
+ 	"fmt"
++	"net"
+ 	"strings"
+ 
++	awg "github.com/amnezia-vpn/amneziawg-go/v3/device"
+ 	log "github.com/sirupsen/logrus"
+ 	"golang.org/x/sys/unix"
+ 
+@@ -28,14 +30,16 @@ type WGTunDevice struct {
+ 	disableDNS bool
+ 
+ 	name           string
+-	device         *wgbackend.Device
++	settings       string
++	engine         *awg.Device
++	tunnel         *amneziaTUN
+ 	filteredDevice *FilteredDevice
+ 	udpMux         *udpmux.UniversalUDPMuxDefault
+ 	configurer     WGConfigurer
+ 	renewableTun   *RenewableTUN
+ }
+ 
+-func NewTunDevice(address wgaddr.Address, port int, key string, mtu uint16, iceBind *bind.ICEBind, tunAdapter TunAdapter, disableDNS bool) *WGTunDevice {
++func NewTunDevice(address wgaddr.Address, port int, key string, mtu uint16, iceBind *bind.ICEBind, tunAdapter TunAdapter, disableDNS bool, settings string) *WGTunDevice {
+ 	return &WGTunDevice{
+ 		address:      address,
+ 		port:         port,
+@@ -44,6 +48,7 @@ func NewTunDevice(address wgaddr.Address, port int, key string, mtu uint16, iceB
+ 		iceBind:      iceBind,
+ 		tunAdapter:   tunAdapter,
+ 		disableDNS:   disableDNS,
++		settings:     settings,
+ 		renewableTun: NewRenewableTUN(),
+ 	}
+ }
+@@ -85,22 +90,21 @@ func (t *WGTunDevice) Create(routes []string, dns string, searchDomains []string
+ 	t.filteredDevice = newDeviceFilter(t.renewableTun)
+ 
+ 	log.Debugf("attaching to interface %v", name)
+-	t.device = wgbackend.NewDevice(t.filteredDevice, t.iceBind, wgbackend.NewLogger(wgLogLevel(), "[netbird] "))
+-	// without this property mobile devices can discover remote endpoints if the configured one was wrong.
+-	// this helps with support for the older NetBird clients that had a hardcoded direct mode
+-	// t.device.DisableSomeRoamingForBrokenMobileSemantics()
+-
+-	t.configurer = configurer.NewUSPConfigurer(t.device, t.name, t.iceBind.ActivityRecorder())
+-	err = t.configurer.ConfigureInterface(t.key, t.port)
++	cfg := configurer.NewMobileAmneziaConfigurer(t.name, func() *awg.Device { return t.engine })
++	t.tunnel = newAmneziaTUN(t.filteredDevice, cfg.RecordPacket)
++	t.engine = awg.NewDevice(t.tunnel, amneziaBind{t.iceBind}, awg.NewLogger(wgLogLevel(), "[amneziawg] "))
++	t.configurer = cfg
++	if err = t.engine.IpcSet(t.settings); err == nil {
++		err = cfg.ConfigureInterface(t.key, t.port)
++	}
+ 	if err != nil {
+-		t.device.Close()
+-		t.configurer.Close()
++		_ = t.Close()
+ 		return nil, err
+ 	}
+ 	return t.configurer, nil
+ }
+ func (t *WGTunDevice) Up() (*udpmux.UniversalUDPMuxDefault, error) {
+-	err := t.device.Up()
++	err := t.engine.Up()
+ 	if err != nil {
+ 		return nil, err
+ 	}
+@@ -115,7 +119,7 @@ func (t *WGTunDevice) Up() (*udpmux.UniversalUDPMuxDefault, error) {
+ }
+ 
+ func (t *WGTunDevice) RenewTun(fd int) error {
+-	if t.device == nil {
++	if t.engine == nil {
+ 		return fmt.Errorf("device not initialized")
+ 	}
+ 
+@@ -141,9 +145,9 @@ func (t *WGTunDevice) Close() error {
+ 		t.configurer.Close()
+ 	}
+ 
+-	if t.device != nil {
+-		t.device.Close()
+-		t.device = nil
++	if t.engine != nil {
++		t.engine.Close()
++		t.engine = nil
+ 	}
+ 
+ 	if t.udpMux != nil {
+@@ -154,7 +158,7 @@ func (t *WGTunDevice) Close() error {
+ }
+ 
+ func (t *WGTunDevice) Device() *wgbackend.Device {
+-	return t.device
++	return nil
+ }
+ 
+ func (t *WGTunDevice) DeviceName() string {
+@@ -189,3 +193,7 @@ func routesToString(routes []string) string {
+ func searchDomainsToString(searchDomains []string) string {
+ 	return strings.Join(searchDomains, ";")
+ }
++
++func (t *WGTunDevice) CreateOutboundPacket(packet []byte, _ net.IP) error {
++	return t.tunnel.inject(packet)
++}
+diff --git a/client/iface/iface_new_android.go b/client/iface/iface_new_android.go
+index ce8b4da..c1314e4 100644
+--- a/client/iface/iface_new_android.go
++++ b/client/iface/iface_new_android.go
+@@ -1,6 +1,8 @@
+ package iface
+ 
+ import (
++	"errors"
++
+ 	"github.com/netbirdio/netbird/client/iface/bind"
+ 	"github.com/netbirdio/netbird/client/iface/device"
+ 	"github.com/netbirdio/netbird/client/iface/netstack"
+@@ -9,20 +11,17 @@ import (
+ 
+ // NewWGIFace Creates a new WireGuard interface instance
+ func NewWGIFace(opts WGIFaceOpts) (*WGIface, error) {
+-	iceBind := bind.NewICEBind(opts.TransportNet, opts.Address, opts.MTU)
+-
+ 	if netstack.IsEnabled() {
+-		wgIFace := &WGIface{
+-			userspaceBind:  true,
+-			tun:            device.NewNetstackDevice(opts.IFaceName, opts.Address, opts.WGPort, opts.WGPrivKey, opts.MTU, iceBind, netstack.ListenAddr()),
+-			wgProxyFactory: wgproxy.NewUSPFactory(iceBind, opts.MTU),
+-		}
+-		return wgIFace, nil
++		return nil, errors.New("AmneziaWG on Android requires a VpnService TUN")
+ 	}
+-
++	settings, err := device.AmneziaSettings(opts.Amnezia, opts.MTU)
++	if err != nil {
++		return nil, err
++	}
++	iceBind := bind.NewAmneziaICEBind(opts.TransportNet, opts.Address, opts.MTU)
+ 	wgIFace := &WGIface{
+ 		userspaceBind:  true,
+-		tun:            device.NewTunDevice(opts.Address, opts.WGPort, opts.WGPrivKey, opts.MTU, iceBind, opts.MobileArgs.TunAdapter, opts.DisableDNS),
++		tun:            device.NewTunDevice(opts.Address, opts.WGPort, opts.WGPrivKey, opts.MTU, iceBind, opts.MobileArgs.TunAdapter, opts.DisableDNS, settings),
+ 		wgProxyFactory: wgproxy.NewUSPFactory(iceBind, opts.MTU),
+ 	}
+ 	return wgIFace, nil
+diff --git a/go.mod b/go.mod
+index cc16803..2105078 100644
+--- a/go.mod
++++ b/go.mod
+@@ -32,6 +32,7 @@ require (
+ require (
+ 	github.com/DeRuina/timberjack v1.4.2
+ 	github.com/Microsoft/go-winio v0.6.2
++	github.com/amnezia-vpn/amneziawg-go/v3 v3.1.20261116
+ 	github.com/awnumar/memguard v0.23.0
+ 	github.com/aws/aws-sdk-go-v2 v1.38.3
+ 	github.com/aws/aws-sdk-go-v2/aws/protocol/eventstream v1.7.1
+diff --git a/go.sum b/go.sum
+index 9e253c0..068add4 100644
+--- a/go.sum
++++ b/go.sum
+@@ -43,6 +43,8 @@ github.com/adrg/xdg v0.5.3 h1:xRnxJXne7+oWDatRhR1JLnvuccuIeCoBu2rtuLqQB78=
+ github.com/adrg/xdg v0.5.3/go.mod h1:nlTsY+NNiCBGCK2tpm09vRqfVzrc2fLmXGpBLF0zlTQ=
+ github.com/alexbrainman/sspi v0.0.0-20250919150558-7d374ff0d59e h1:4dAU9FXIyQktpoUAgOJK3OTFc/xug0PCXYCqU0FgDKI=
+ github.com/alexbrainman/sspi v0.0.0-20250919150558-7d374ff0d59e/go.mod h1:cEWa1LVoE5KvSD9ONXsZrj0z6KqySlCCNKHlLzbqAt4=
++github.com/amnezia-vpn/amneziawg-go/v3 v3.1.20261116 h1:/LZYudfChLgd1qmfKR9gaNg1z4xBW9hyS+Ij0MJNVzo=
++github.com/amnezia-vpn/amneziawg-go/v3 v3.1.20261116/go.mod h1:YoPc6qcOZqD7TXZ1xpedD8Sx3aSKsxN05ZqEFmXDNHk=
+ github.com/anmitsu/go-shlex v0.0.0-20200514113438-38f4b401e2be h1:9AeTilPcZAjCFIImctFaOjnTIavg87rW78vTPkQqLI8=
+ github.com/anmitsu/go-shlex v0.0.0-20200514113438-38f4b401e2be/go.mod h1:ySMOLuWl6zY27l47sB3qLNK6tF2fkHG55UZxx8oIVo4=
+ github.com/apapsch/go-jsonmerge/v2 v2.0.0 h1:axGnT1gRIfimI7gJifB699GoE/oq+F2MU7Dml6nw9rQ=
+@@ -258,6 +260,7 @@ github.com/go-sql-driver/mysql v1.9.3 h1:U/N249h2WzJ3Ukj8SowVFjdtZKfu9vlLZxjPXV1
+ github.com/go-sql-driver/mysql v1.9.3/go.mod h1:qn46aNg1333BRMNU69Lq93t8du/dwxI64Gl8i5p1WMU=
+ github.com/go-task/slim-sprig v0.0.0-20210107165309-348f09dbbbc0 h1:p104kn46Q8WdvHunIJ9dAyjPVtrBPhSr3KT2yUst43I=
+ github.com/go-task/slim-sprig v0.0.0-20210107165309-348f09dbbbc0/go.mod h1:fyg7847qk6SyHyPtNmDHnmrv/HOrqktSC+C9fM+CJOE=
++github.com/go-task/slim-sprig v0.0.0-20230315185526-52ccab3ef572 h1:tfuBGBXKqDEevZMzYi5KSi8KkcZtzBcTgAUUtapy0OI=
+ github.com/go-task/slim-sprig/v3 v3.0.0 h1:sUs3vkvUymDpBKi3qH1YSqBQk9+9D/8M2mN1vB6EwHI=
+ github.com/go-task/slim-sprig/v3 v3.0.0/go.mod h1:W848ghGpv3Qj3dhTPRyJypKRiqCdHZiAzKg9hl15HA8=
+ github.com/go-test/deep v1.1.1 h1:0r/53hagsehfO4bzD2Pgr/+RgHqhmf+k1Bpse2cTu1U=

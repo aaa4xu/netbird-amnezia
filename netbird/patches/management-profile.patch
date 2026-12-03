@@ -1,0 +1,187 @@
+diff --git a/client/iface/iface.go b/client/iface/iface.go
+index e698702..7ddae4b 100644
+--- a/client/iface/iface.go
++++ b/client/iface/iface.go
+@@ -2,6 +2,7 @@ package iface
+ 
+ import (
+ 	"fmt"
++	mgmProto "github.com/netbirdio/netbird/shared/management/proto"
+ 	"net"
+ 	"net/netip"
+ 	"sync"
+@@ -53,6 +54,7 @@ type wgProxyFactory interface {
+ }
+ 
+ type WGIFaceOpts struct {
++	Amnezia      *mgmProto.AmneziaProfile
+ 	IFaceName    string
+ 	Address      wgaddr.Address
+ 	WGPort       int
+@@ -276,6 +278,17 @@ func (w *WGIface) GetWGDevice() *wgbackend.Device {
+ 	return w.tun.Device()
+ }
+ 
++// GetPacketInjector returns the userspace forwarder's path into the active engine.
++func (w *WGIface) GetPacketInjector() wgbackend.PacketInjector {
++	if injector, ok := w.tun.(wgbackend.PacketInjector); ok {
++		return injector
++	}
++	if dev := w.GetWGDevice(); dev != nil {
++		return dev
++	}
++	return nil
++}
++
+ // GetStats returns the last handshake time, rx and tx bytes
+ func (w *WGIface) GetStats() (map[string]configurer.WGStats, error) {
+ 	if w.configurer == nil {
+diff --git a/client/internal/connect.go b/client/internal/connect.go
+index 69ad561..68fdbd8 100644
+--- a/client/internal/connect.go
++++ b/client/internal/connect.go
+@@ -420,7 +420,7 @@ func (c *ConnectClient) run(mobileDependency MobileDependency, runningChan chan
+ 		localPeerState := peer.LocalPeerState{
+ 			IP:              loginResp.GetPeerConfig().GetAddress(),
+ 			PubKey:          myPrivateKey.PublicKey().String(),
+-			KernelInterface: device.WireGuardModuleIsLoaded() && !netstack.IsEnabled(),
++			KernelInterface: runtime.GOOS != "android" && device.WireGuardModuleIsLoaded() && !netstack.IsEnabled(),
+ 			FQDN:            loginResp.GetPeerConfig().GetFqdn(),
+ 		}
+ 		c.statusRecorder.UpdateLocalPeerState(localPeerState)
+@@ -709,6 +709,7 @@ func createEngineConfig(key wgtypes.Key, config *profilemanager.Config, peerConf
+ 	}
+ 
+ 	engineConf := &EngineConfig{
++		Amnezia:                       peerConfig.GetAmnezia(),
+ 		WgIfaceName:                   config.WgIface,
+ 		WgAddr:                        wgAddr,
+ 		IFaceBlackList:                config.IFaceBlackList,
+diff --git a/client/internal/debug/debug.go b/client/internal/debug/debug.go
+index d35c704..e97471d 100644
+--- a/client/internal/debug/debug.go
++++ b/client/internal/debug/debug.go
+@@ -1212,7 +1212,15 @@ func (g *BundleGenerator) addSyncResponse() error {
+ }
+ 
+ func (g *BundleGenerator) maskSecrets() {
+-	if g.syncResponse == nil || g.syncResponse.NetbirdConfig == nil {
++	for _, pc := range []*mgmProto.PeerConfig{
++		g.syncResponse.GetPeerConfig(), g.syncResponse.GetNetworkMap().GetPeerConfig(),
++		g.syncResponse.GetNetworkMapEnvelope().GetFull().GetPeerConfig(),
++	} {
++		if pc != nil {
++			pc.Amnezia = nil
++		}
++	}
++	if g.syncResponse.GetNetbirdConfig() == nil {
+ 		return
+ 	}
+ 
+diff --git a/client/internal/debug/debug_test.go b/client/internal/debug/debug_test.go
+index 13b4142..3480e9b 100644
+--- a/client/internal/debug/debug_test.go
++++ b/client/internal/debug/debug_test.go
+@@ -1249,3 +1249,19 @@ func TestAddMDMOnlyValues(t *testing.T) {
+ 		assert.Equal(t, !anonymize, strings.Contains(out, "corp-netbird-admins"), "group names only in the clear without anonymize")
+ 	}
+ }
++
++func TestMaskAmneziaProfilesWithoutNetbirdConfig(t *testing.T) {
++	peer := func() *mgmProto.PeerConfig {
++		return &mgmProto.PeerConfig{Amnezia: &mgmProto.AmneziaProfile{HeaderProtectionKey: []byte("private")}}
++	}
++	response := &mgmProto.SyncResponse{
++		PeerConfig:         peer(),
++		NetworkMap:         &mgmProto.NetworkMap{PeerConfig: peer()},
++		NetworkMapEnvelope: &mgmProto.NetworkMapEnvelope{Payload: &mgmProto.NetworkMapEnvelope_Full{Full: &mgmProto.NetworkMapComponentsFull{PeerConfig: peer()}}},
++	}
++	g := &BundleGenerator{syncResponse: response}
++	g.maskSecrets()
++	require.Nil(t, response.PeerConfig.Amnezia)
++	require.Nil(t, response.NetworkMap.PeerConfig.Amnezia)
++	require.Nil(t, response.NetworkMapEnvelope.GetFull().PeerConfig.Amnezia)
++}
+diff --git a/client/internal/engine.go b/client/internal/engine.go
+index 37a75b4..4fdcc5c 100644
+--- a/client/internal/engine.go
++++ b/client/internal/engine.go
+@@ -4,6 +4,7 @@ import (
+ 	"context"
+ 	"errors"
+ 	"fmt"
++	gproto "google.golang.org/protobuf/proto"
+ 	"math/rand"
+ 	"net"
+ 	"net/netip"
+@@ -111,6 +112,7 @@ var ErrResetConnection = fmt.Errorf("reset connection")
+ var ErrEngineAlreadyStarted = errors.New("engine already started")
+ 
+ type EngineConfig struct {
++	Amnezia     *mgmProto.AmneziaProfile
+ 	WgPort      int
+ 	WgIfaceName string
+ 
+@@ -1040,6 +1042,11 @@ func (e *Engine) handleSync(update *mgmProto.SyncResponse) error {
+ 	// Envelope sync responses carry PeerConfig at the top level; legacy
+ 	// NetworkMap syncs carry it under NetworkMap.PeerConfig.
+ 	if pc := update.GetPeerConfig(); pc != nil {
++		if !gproto.Equal(pc.GetAmnezia(), e.config.Amnezia) {
++			_ = CtxGetState(e.ctx).Wrap(ErrResetConnection)
++			e.clientCancel()
++			return ErrResetConnection
++		}
+ 		e.handleAutoUpdateVersion(pc.GetAutoUpdate())
+ 	} else if nm := update.GetNetworkMap(); nm != nil && nm.GetPeerConfig() != nil {
+ 		e.handleAutoUpdateVersion(nm.GetPeerConfig().GetAutoUpdate())
+@@ -1423,7 +1430,7 @@ func (e *Engine) updateConfig(conf *mgmProto.PeerConfig) error {
+ 	state.IP = e.wgInterface.Address().String()
+ 	state.IPv6 = e.wgInterface.Address().IPv6String()
+ 	state.PubKey = e.config.WgPrivateKey.PublicKey().String()
+-	state.KernelInterface = !e.wgInterface.IsUserspaceBind()
++	state.KernelInterface = e.config.Amnezia == nil && !e.wgInterface.IsUserspaceBind()
+ 	state.FQDN = conf.GetFqdn()
+ 	state.WgPort = e.config.WgPort
+ 
+@@ -2262,9 +2269,13 @@ func (e *Engine) close() {
+ }
+ 
+ func (e *Engine) newWgIface() (*iface.WGIface, error) {
++	if e.config.Amnezia != nil && runtime.GOOS != "android" {
++		return nil, errors.New("this AmneziaWG profile requires the Android TUN backend")
++	}
+ 	transportNet := e.newStdNet()
+ 
+ 	opts := iface.WGIFaceOpts{
++		Amnezia:      e.config.Amnezia,
+ 		IFaceName:    e.config.WgIfaceName,
+ 		Address:      e.config.WgAddr,
+ 		WGPort:       e.config.WgPort,
+diff --git a/shared/management/proto/management.proto b/shared/management/proto/management.proto
+index 514363e..8343fe4 100644
+--- a/shared/management/proto/management.proto
++++ b/shared/management/proto/management.proto
+@@ -433,6 +433,7 @@ message PeerConfig {
+ 
+   // IPv6 overlay address as compact bytes: 16 bytes IP + 1 byte prefix length.
+   bytes address_v6 = 9;
++  AmneziaProfile amnezia = 10;
+ }
+ 
+ message AutoUpdateSettings {
+@@ -1332,3 +1333,15 @@ message UserIDList {
+ message PeerIndexSet {
+   repeated uint32 peer_indexes = 1;
+ }
++
++// AmneziaProfile is the shared AWG 3.1 wire format for one overlay.
++message AmneziaProfile {
++  bytes header_protection_key = 1;
++  // Four disjoint ranges, represented by the first of 256 consecutive values.
++  repeated fixed32 header_starts = 2;
++  uint32 padding = 3;
++  uint32 junk_count = 4;
++  uint32 junk_min = 5;
++  uint32 junk_max = 6;
++  bool random_trailers = 7;
++}

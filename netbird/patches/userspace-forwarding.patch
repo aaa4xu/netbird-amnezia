@@ -1,0 +1,81 @@
+diff --git a/client/firewall/uspfilter/filter.go b/client/firewall/uspfilter/filter.go
+index 93de6d1..406409c 100644
+--- a/client/firewall/uspfilter/filter.go
++++ b/client/firewall/uspfilter/filter.go
+@@ -565,13 +565,6 @@ func (m *Manager) initForwarder() error {
+ 		return nil
+ 	}
+ 
+-	// Only supported in userspace mode as we need to inject packets back into wireguard directly
+-	intf := m.wgIface.GetWGDevice()
+-	if intf == nil {
+-		m.routingEnabled.Store(false)
+-		return errors.New("forwarding not supported")
+-	}
+-
+ 	forwarder, err := forwarder.New(m.wgIface, m.logger, m.flowLogger, m.netstack, m.mtu)
+ 	if err != nil {
+ 		m.routingEnabled.Store(false)
+diff --git a/client/firewall/uspfilter/forwarder/endpoint.go b/client/firewall/uspfilter/forwarder/endpoint.go
+index d7e0172..1653160 100644
+--- a/client/firewall/uspfilter/forwarder/endpoint.go
++++ b/client/firewall/uspfilter/forwarder/endpoint.go
+@@ -23,7 +23,7 @@ type PacketCapture interface {
+ type endpoint struct {
+ 	logger     *nblog.Logger
+ 	dispatcher stack.NetworkDispatcher
+-	device     *wgbackend.Device
++	device     wgbackend.PacketInjector
+ 	mtu        atomic.Uint32
+ 	capture    atomic.Pointer[PacketCapture]
+ }
+diff --git a/client/firewall/uspfilter/forwarder/forwarder.go b/client/firewall/uspfilter/forwarder/forwarder.go
+index c654abb..55d82a7 100644
+--- a/client/firewall/uspfilter/forwarder/forwarder.go
++++ b/client/firewall/uspfilter/forwarder/forwarder.go
+@@ -66,6 +66,17 @@ type Forwarder struct {
+ }
+ 
+ func New(iface IFace, logger *nblog.Logger, flowLogger nftypes.FlowLogger, netstack bool, mtu uint16) (*Forwarder, error) {
++	var injector wgbackend.PacketInjector
++	if provider, ok := iface.(interface {
++		GetPacketInjector() wgbackend.PacketInjector
++	}); ok {
++		injector = provider.GetPacketInjector()
++	} else if device := iface.GetWGDevice(); device != nil {
++		injector = device
++	}
++	if injector == nil {
++		return nil, fmt.Errorf("forwarding not supported")
++	}
+ 	s := stack.New(stack.Options{
+ 		NetworkProtocols: []stack.NetworkProtocolFactory{
+ 			ipv4.NewProtocol,
+@@ -83,7 +94,7 @@ func New(iface IFace, logger *nblog.Logger, flowLogger nftypes.FlowLogger, netst
+ 	nicID := tcpip.NICID(1)
+ 	endpoint := &endpoint{
+ 		logger: logger,
+-		device: iface.GetWGDevice(),
++		device: injector,
+ 	}
+ 	endpoint.mtu.Store(uint32(mtu))
+ 
+diff --git a/client/iface/wgbackend/device.go b/client/iface/wgbackend/device.go
+index 4fe5048..42db35d 100644
+--- a/client/iface/wgbackend/device.go
++++ b/client/iface/wgbackend/device.go
+@@ -1,6 +1,13 @@
+ package wgbackend
+ 
+-import "github.com/netbirdio/wireguard-go/device"
++import (
++	"net"
++
++	"github.com/netbirdio/wireguard-go/device"
++)
++
++// PacketInjector submits plaintext responses from the userspace forwarder.
++type PacketInjector interface{ CreateOutboundPacket([]byte, net.IP) error }
+ 
+ type (
+ 	Device            = device.Device
