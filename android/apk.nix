@@ -82,6 +82,7 @@ let
 in
 pkgs.stdenvNoCC.mkDerivation (common // {
   pname = "netbird-android-${variant}";
+  passthru = { inherit mavenRepo; };
   buildPhase = ''
     runHook preBuild
     ${assemble "--offline --init-script ${offlineInit}"}

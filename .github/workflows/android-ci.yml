@@ -21,14 +21,9 @@ jobs:
         with:
           persist-credentials: false
 
-      - uses: docker://nixos/nix:2.36.0@sha256:746280551ddc1c72177d1a597c05eacac86dfaa18d5d649bf86411278bcd5470
-        env:
-          NIX_CONFIG: |
-            experimental-features = nix-command flakes
-            access-tokens = github.com=${{ github.token }}
+      - uses: ./.github/actions/android-nix-cache
         with:
-          entrypoint: bash
-          args: ci/build-android.sh
+          task: build
 
       - uses: actions/upload-artifact@v4
         with:
