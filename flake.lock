@@ -1,0 +1,104 @@
+{
+  "nodes": {
+    "amneziawg-tools": {
+      "flake": false,
+      "locked": {
+        "lastModified": 1786573489,
+        "narHash": "sha256-6GEb41ERhR0Hg3RbSyIHdXPSKaxugoFCmFS5S0UiZso=",
+        "ref": "master",
+        "rev": "ee0f0a9aa34ff0a0da4b3433b9512781cfe02843",
+        "shallow": true,
+        "type": "git",
+        "url": "https://github.com/amnezia-vpn/amneziawg-tools.git"
+      },
+      "original": {
+        "ref": "master",
+        "shallow": true,
+        "type": "git",
+        "url": "https://github.com/amnezia-vpn/amneziawg-tools.git"
+      }
+    },
+    "android-client": {
+      "flake": false,
+      "locked": {
+        "lastModified": 1795688297,
+        "narHash": "sha256-318E1ZIQq5Y3jpy7eBqCHF0pXeuhilmfXJPMn+37ANE=",
+        "ref": "main",
+        "rev": "317717599e0a4a7296de9024bb64105e830cd6bc",
+        "shallow": true,
+        "type": "git",
+        "url": "https://github.com/netbirdio/android-client.git"
+      },
+      "original": {
+        "ref": "main",
+        "shallow": true,
+        "type": "git",
+        "url": "https://github.com/netbirdio/android-client.git"
+      }
+    },
+    "ios-client": {
+      "flake": false,
+      "locked": {
+        "lastModified": 1796160930,
+        "narHash": "sha256-POjdeloCny7YLEFiTskZEQHx4NzX2rBzMz0JS2UzzhE=",
+        "ref": "main",
+        "rev": "5a7b2c0eb7305eeb8ed920b4bb5ed561974809a4",
+        "shallow": true,
+        "type": "git",
+        "url": "https://github.com/netbirdio/ios-client.git"
+      },
+      "original": {
+        "ref": "main",
+        "shallow": true,
+        "type": "git",
+        "url": "https://github.com/netbirdio/ios-client.git"
+      }
+    },
+    "netbird": {
+      "flake": false,
+      "locked": {
+        "lastModified": 1796294431,
+        "narHash": "sha256-UmHEr6xhddoiVzZCG8EhaaJQELNb9dJfxRq6p/06nd0=",
+        "ref": "main",
+        "rev": "d8a304a53b5941697ef0872a4d2a4b8155f31f9f",
+        "shallow": true,
+        "type": "git",
+        "url": "https://github.com/netbirdio/netbird.git"
+      },
+      "original": {
+        "ref": "main",
+        "shallow": true,
+        "type": "git",
+        "url": "https://github.com/netbirdio/netbird.git"
+      }
+    },
+    "nixpkgs": {
+      "locked": {
+        "lastModified": 1796087880,
+        "narHash": "sha256-P2MPChVGraSc3Lt8RCUpTwu07reSinLxqmVV/rzq2io=",
+        "ref": "nixos-unstable",
+        "rev": "c555305170f8bdcc9d420912c04cdf3d6d61d08c",
+        "shallow": true,
+        "type": "git",
+        "url": "https://github.com/NixOS/nixpkgs.git"
+      },
+      "original": {
+        "ref": "nixos-unstable",
+        "shallow": true,
+        "type": "git",
+        "url": "https://github.com/NixOS/nixpkgs.git"
+      }
+    },
+    "root": {
+      "inputs": {
+        "amneziawg-tools": "amneziawg-tools",
+        "android-client": "android-client",
+        "ios-client": "ios-client",
+        "netbird": "netbird",
+        "nixpkgs": "nixpkgs"
+      }
+    }
+  },
+  "root": "root",
+  "version": 7
+}
