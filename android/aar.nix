@@ -36,11 +36,12 @@ let
         -o -name '*.zip' -o -name list \) -exec cp --parents -t "$out" '{}' +
     '';
     outputHashMode = "recursive";
-    outputHash = "sha256-KDAmNhz8I6gmagUYUf7pd4DGOhNhAC1JJ2JMaJmQwh8=";
+    outputHash = import ./go-deps-hash.nix;
   });
 in
 pkgs.stdenvNoCC.mkDerivation (buildBindings // {
   pname = "netbird-android-aar";
+  passthru = { inherit goProxy; };
   GOPROXY = "file://${goProxy}";
   GOSUMDB = "off";
   installPhase = ''

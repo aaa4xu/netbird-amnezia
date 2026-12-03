@@ -1,0 +1,121 @@
+name: Android CI
+
+on:
+  pull_request:
+    branches: [main]
+  push:
+    branches: [main]
+
+permissions:
+  contents: read
+
+concurrency:
+  group: android-ci-${{ github.event.pull_request.number || github.sha }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+
+      - uses: docker://nixos/nix:2.36.0@sha256:746280551ddc1c72177d1a597c05eacac86dfaa18d5d649bf86411278bcd5470
+        env:
+          NIX_CONFIG: |
+            experimental-features = nix-command flakes
+            access-tokens = github.com=${{ github.token }}
+        with:
+          entrypoint: bash
+          args: ci/build-android.sh
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: android-test-binaries
+          path: out/tests/*.test
+          if-no-files-found: error
+          retention-days: 1
+          overwrite: true
+
+      - uses: actions/upload-artifact@v4
+        if: github.event_name == 'push'
+        with:
+          name: unsigned-apk
+          path: out/netbird-release.apk
+          compression-level: 0
+          if-no-files-found: error
+          overwrite: true
+
+  android-tests:
+    needs: build
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+
+      - uses: actions/download-artifact@v4
+        with:
+          name: android-test-binaries
+          path: tests
+
+      - name: Enable emulator acceleration
+        run: sudo chmod a+rw /dev/kvm
+
+      - uses: reactivecircus/android-emulator-runner@4c44018e59b437e86cdfc41da381398f93ed8808 # v2
+        with:
+          api-level: 35
+          arch: x86_64
+          script: bash ci/run-android-tests.sh tests
+
+  prerelease:
+    if: github.event_name == 'push' && github.ref == 'refs/heads/main'
+    needs: android-tests
+    runs-on: ubuntu-latest
+    environment: android-prerelease
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+
+      - uses: actions/download-artifact@v4
+        with:
+          name: unsigned-apk
+
+      - name: Sign release APK
+        env:
+          KEYSTORE_BASE64: ${{ secrets.ANDROID_KEYSTORE_BASE64 }}
+          STORE_PASSWORD: ${{ secrets.ANDROID_STORE_PASSWORD }}
+          KEY_ALIAS: ${{ vars.ANDROID_KEY_ALIAS }}
+          KEY_PASSWORD: ${{ secrets.ANDROID_KEY_PASSWORD }}
+        run: |
+          set -eu
+          umask 077
+          key=$(mktemp)
+          trap 'rm -f "$key"' EXIT
+          printf %s "$KEYSTORE_BASE64" | base64 --decode > "$key"
+          tools="$ANDROID_HOME/build-tools/35.0.0"
+          "$tools/zipalign" -c -P 16 4 netbird-release.apk
+          "$tools/apksigner" sign --ks "$key" --ks-key-alias "$KEY_ALIAS" \
+            --ks-pass env:STORE_PASSWORD --key-pass env:KEY_PASSWORD \
+            --out netbird.apk netbird-release.apk
+          "$tools/apksigner" verify netbird.apk
+
+      - name: Publish prerelease
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -eu
+          tag="android-$((10000 + GITHUB_RUN_NUMBER))"
+          if ! draft=$(gh release view "$tag" --json isDraft --jq .isDraft); then
+            gh release create "$tag" --target "$GITHUB_SHA" --draft --prerelease \
+              --title "$tag" --notes "NetBird $(jq -r '.nodes.netbird.locked.rev' flake.lock) · Android $(jq -r '.nodes["android-client"].locked.rev' flake.lock)"
+          elif [[ $draft == false ]]; then
+            exit 0
+          fi
+          sha256sum netbird.apk > SHA256SUMS
+          gh release upload "$tag" netbird.apk SHA256SUMS --clobber
+          gh release edit "$tag" --draft=false --prerelease

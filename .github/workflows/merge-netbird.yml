@@ -1,0 +1,39 @@
+name: Merge checked NetBird update
+
+on:
+  workflow_run:
+    workflows: [Android CI]
+    types: [completed]
+    branches: [bot/update-netbird]
+
+permissions: {}
+
+jobs:
+  merge:
+    if: >-
+      github.event.workflow_run.conclusion == 'success' &&
+      github.event.workflow_run.event == 'pull_request' &&
+      github.event.workflow_run.head_repository.full_name == github.repository
+    environment: netbird-updater
+    runs-on: ubuntu-latest
+    steps:
+      - id: app
+        uses: actions/create-github-app-token@fee1f7d63c2ff003460e3d139729b119787bc349 # v2
+        with:
+          app-id: ${{ vars.CI_APP_ID }}
+          private-key: ${{ secrets.CI_APP_PRIVATE_KEY }}
+
+      - name: Merge only the bot's tested PR head
+        env:
+          GH_TOKEN: ${{ steps.app.outputs.token }}
+          APP_SLUG: ${{ steps.app.outputs.app-slug }}
+          TESTED_SHA: ${{ github.event.workflow_run.head_sha }}
+        run: |
+          pr=$(gh api --method GET "repos/$GITHUB_REPOSITORY/pulls" -f state=open -f base=main \
+            -f head="$GITHUB_REPOSITORY_OWNER:bot/update-netbird" | jq -r \
+            --arg sha "$TESTED_SHA" --arg bot "${APP_SLUG}[bot]" --arg repo "$GITHUB_REPOSITORY" \
+            '.[] | select(.head.sha == $sha and .user.login == $bot and .head.repo.full_name == $repo) | .number')
+          [[ -n $pr ]] || exit 0
+          gh api --paginate "repos/$GITHUB_REPOSITORY/pulls/$pr/files" --jq '.[].filename' |
+            jq -Rse 'split("\n") - [""] - ["flake.lock", "android/go-deps-hash.nix"] == []'
+          gh pr merge "$pr" -R "$GITHUB_REPOSITORY" --auto --squash --match-head-commit "$TESTED_SHA"

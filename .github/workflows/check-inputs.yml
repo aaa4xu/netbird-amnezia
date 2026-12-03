@@ -1,40 +1,115 @@
-name: Check flake inputs
+name: Update NetBird
 
 on:
   schedule:
-    - cron: '*/5 * * * *'
+    - cron: '17 * * * *'
+  workflow_dispatch:
 
 permissions:
   contents: read
+  pull-requests: read
+
+concurrency: update-netbird
 
 jobs:
-  check:
+  prepare:
+    if: github.ref == 'refs/heads/main'
     runs-on: ubuntu-latest
-    timeout-minutes: 15
+    outputs:
+      changed: ${{ steps.candidate.outputs.changed }}
+      lock: ${{ steps.candidate.outputs.lock }}
+      hash: ${{ steps.files.outputs.hash }}
+      revision: ${{ steps.candidate.outputs.revision }}
+      refresh: ${{ steps.refresh.outcome }}
     steps:
       - uses: actions/checkout@v4
         with:
           persist-credentials: false
 
-      - name: Check for input updates
-        uses: docker://nixos/nix:2.36.0@sha256:746280551ddc1c72177d1a597c05eacac86dfaa18d5d649bf86411278bcd5470
+      - uses: docker://nixos/nix:2.36.0@sha256:746280551ddc1c72177d1a597c05eacac86dfaa18d5d649bf86411278bcd5470
         env:
           NIX_CONFIG: |
             experimental-features = nix-command flakes
             access-tokens = github.com=${{ github.token }}
         with:
           entrypoint: nix
-          args: flake update --flake path:.
+          args: flake update netbird --flake path:.
 
-      - name: Report input updates
+      - id: candidate
+        env:
+          GH_TOKEN: ${{ github.token }}
         run: |
-          if git diff --quiet -- flake.lock; then
-            echo 'All inputs are up to date.' >> "$GITHUB_STEP_SUMMARY"
-          else
-            {
-              echo 'Updates available:'
-              echo '```diff'
-              git diff -- flake.lock
-              echo '```'
-            } >> "$GITHUB_STEP_SUMMARY"
+          git diff --quiet -- flake.lock && exit 0
+          rev=$(jq -r '.nodes.netbird.locked.rev' flake.lock)
+          head=$(gh pr list --base main --head bot/update-netbird --json headRefOid,isCrossRepository --jq 'map(select(.isCrossRepository | not))[0].headRefOid // empty')
+          if [[ -n $head && $GITHUB_EVENT_NAME == schedule ]]; then
+            git fetch --no-tags origin "$head"
+            if [[ $(git show FETCH_HEAD:flake.lock | jq -r '.nodes.netbird.locked.rev') == "$rev" ]] &&
+               git merge-base --is-ancestor HEAD FETCH_HEAD; then exit 0; fi
           fi
+          {
+            echo "lock=$(jq -c . flake.lock)"
+            echo "changed=true"
+            echo "revision=$rev"
+          } >> "$GITHUB_OUTPUT"
+
+      - id: refresh
+        if: steps.candidate.outputs.changed == 'true'
+        continue-on-error: true
+        uses: docker://nixos/nix:2.36.0@sha256:746280551ddc1c72177d1a597c05eacac86dfaa18d5d649bf86411278bcd5470
+        env:
+          NIX_CONFIG: |
+            experimental-features = nix-command flakes
+            access-tokens = github.com=${{ github.token }}
+        with:
+          entrypoint: bash
+          args: ci/update-go-hash.sh
+
+      - id: files
+        if: steps.candidate.outputs.changed == 'true'
+        run: |
+          echo "hash=$(jq -er . android/go-deps-hash.nix)" >> "$GITHUB_OUTPUT"
+
+  pull-request:
+    environment: netbird-updater
+    needs: prepare
+    if: needs.prepare.outputs.changed == 'true'
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: main
+          persist-credentials: false
+
+      - name: Apply prepared dependency update
+        env:
+          LOCK: ${{ needs.prepare.outputs.lock }}
+          HASH: ${{ needs.prepare.outputs.hash }}
+        run: |
+          # A concurrent main update must not be overwritten with an old lock.
+          test "$(git rev-parse HEAD)" = "$GITHUB_SHA"
+          [[ $HASH =~ ^sha256-[A-Za-z0-9+/]{43}=$ ]]
+          jq . <<< "$LOCK" > flake.lock
+          printf '"%s"\n' "$HASH" > android/go-deps-hash.nix
+
+      - id: app
+        uses: actions/create-github-app-token@fee1f7d63c2ff003460e3d139729b119787bc349 # v2
+        with:
+          app-id: ${{ vars.CI_APP_ID }}
+          private-key: ${{ secrets.CI_APP_PRIVATE_KEY }}
+
+      - uses: peter-evans/create-pull-request@22a9089034f40e5a961c8808d113e2c98fb63676 # v7
+        with:
+          token: ${{ steps.app.outputs.token }}
+          branch: bot/update-netbird
+          base: main
+          delete-branch: true
+          add-paths: |
+            flake.lock
+            android/go-deps-hash.nix
+          title: Update NetBird core
+          commit-message: Update NetBird core to ${{ needs.prepare.outputs.revision }}
+          body: |
+            NetBird: https://github.com/netbirdio/netbird/commit/${{ needs.prepare.outputs.revision }}
+            Go dependency refresh: ${{ needs.prepare.outputs.refresh }}.
+            [Update log](${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }})
