@@ -15,8 +15,10 @@
     };
   };
 
-  outputs = { nixpkgs, netbird, android-client, ... }: {
-    packages = nixpkgs.lib.genAttrs [ "x86_64-linux" "aarch64-darwin" ] (system:
+  outputs = { self, nixpkgs, netbird, android-client, ... }: {
+    nixosModules.default = import ./server/module.nix self;
+
+    packages = nixpkgs.lib.genAttrs [ "x86_64-linux" "aarch64-linux" "aarch64-darwin" ] (system:
       let
         pkgs = import nixpkgs {
           inherit system;
@@ -25,6 +27,11 @@
         };
         netbird-src = import ./netbird { inherit pkgs netbird; };
       in
-      { inherit netbird-src; } // import ./android { inherit pkgs netbird-src android-client; });
+      { inherit netbird-src; }
+      // nixpkgs.lib.optionalAttrs pkgs.stdenv.hostPlatform.isLinux {
+        netbird-server = import ./server/package.nix { inherit pkgs netbird-src; };
+      }
+      // nixpkgs.lib.optionalAttrs (system != "aarch64-linux")
+        (import ./android { inherit pkgs netbird-src android-client; }));
   };
 }
