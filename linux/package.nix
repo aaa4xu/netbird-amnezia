@@ -1,0 +1,18 @@
+{ pkgs, netbird-src }:
+
+pkgs.buildGo126Module (finalAttrs: {
+  pname = "netbird";
+  version = "dev-${builtins.substring 0 7 netbird-src.rev}-awg";
+  src = netbird-src;
+  vendorHash = import ../netbird/vendor-hash.nix;
+  subPackages = [ "client" ];
+  env.CGO_ENABLED = "0";
+  tags = [ "netgo" "osusergo" ];
+  ldflags = [ "-s" "-w" "-X github.com/netbirdio/netbird/version.version=${finalAttrs.version}" ];
+  postInstall = ''mv "$out/bin/client" "$out/bin/netbird"'';
+  meta = {
+    mainProgram = "netbird";
+    license = pkgs.lib.licenses.bsd3;
+    platforms = [ "x86_64-linux" "aarch64-linux" ];
+  };
+})

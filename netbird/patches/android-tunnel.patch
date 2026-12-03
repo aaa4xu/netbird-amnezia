@@ -290,7 +290,7 @@ index 72657a1..89b1a2c 100644
  	nsTun := NewNetstackDevice("wtx", wgAddress, 1234, privateKey.String(), 1500, relayBind, netstack.ListenAddr())
  
 -	cfgr, err := nsTun.Create()
-+	cfgr, err := nsTun.Create(nil, "", nil)
++	cfgr, err := nsTun.create()
  	if err != nil {
  		t.Fatalf("failed to create netstack device: %v", err)
  	}

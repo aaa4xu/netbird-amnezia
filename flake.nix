@@ -16,7 +16,10 @@
   };
 
   outputs = { self, nixpkgs, netbird, android-client, ... }: {
-    nixosModules.default = import ./server/module.nix self;
+    nixosModules.default.imports = [
+      (import ./server/module.nix self)
+      (import ./linux/module.nix self)
+    ];
 
     packages = nixpkgs.lib.genAttrs [ "x86_64-linux" "aarch64-linux" "aarch64-darwin" ] (system:
       let
@@ -29,6 +32,7 @@
       in
       { inherit netbird-src; }
       // nixpkgs.lib.optionalAttrs pkgs.stdenv.hostPlatform.isLinux {
+        netbird = import ./linux/package.nix { inherit pkgs netbird-src; };
         netbird-server = import ./server/package.nix { inherit pkgs netbird-src; };
       }
       // nixpkgs.lib.optionalAttrs (system != "aarch64-linux")
