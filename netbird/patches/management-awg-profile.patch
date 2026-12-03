@@ -1,0 +1,97 @@
+diff --git a/management/internals/shared/grpc/components_envelope_response.go b/management/internals/shared/grpc/components_envelope_response.go
+index 56ca5190b..3ef971852 100644
+--- a/management/internals/shared/grpc/components_envelope_response.go
++++ b/management/internals/shared/grpc/components_envelope_response.go
+@@ -49,6 +49,7 @@ func ToComponentSyncResponse(
+ 	enableSSH := computeSSHEnabledForPeer(components, peer)
+ 	peerConfig := toPeerConfig(peer, components.Network, dnsName, settings, httpConfig, deviceFlowConfig, enableSSH, components.ForceRoutingPeerDNSResolution)
+ 
++	peerConfig.Amnezia = networkAmneziaProfile(config, components.Network.Identifier)
+ 	userIDClaim := auth.DefaultUserIDClaim
+ 	if httpConfig != nil && httpConfig.AuthUserIDClaim != "" {
+ 		userIDClaim = httpConfig.AuthUserIDClaim
+diff --git a/management/internals/shared/grpc/conversion.go b/management/internals/shared/grpc/conversion.go
+index d35002bd4..24e98b2e6 100644
+--- a/management/internals/shared/grpc/conversion.go
++++ b/management/internals/shared/grpc/conversion.go
+@@ -2,6 +2,9 @@ package grpc
+ 
+ import (
+ 	"context"
++	"crypto/hmac"
++	"crypto/sha256"
++	"encoding/binary"
+ 	"fmt"
+ 	"net/netip"
+ 	"net/url"
+@@ -150,6 +153,33 @@ func toPeerConfig(peer *nmdata.Peer, network *nmdata.Network, dnsName string, se
+ 	return peerConfig
+ }
+ 
++// networkAmneziaProfile derives stable, network-specific settings without storing another key.
++func networkAmneziaProfile(config *nbconfig.Config, networkID string) *proto.AmneziaProfile {
++	if config == nil || config.DataStoreEncryptionKey == "" || networkID == "" {
++		return nil
++	}
++	derive := func(label string) []byte {
++		mac := hmac.New(sha256.New, []byte(config.DataStoreEncryptionKey))
++		mac.Write([]byte("netbird/awg/3.1/" + label + "/" + networkID))
++		return mac.Sum(nil)
++	}
++	seed := derive("framing")
++	starts := make([]uint32, 4)
++	// Allocate each range in a different quarter of the 32-bit type space.
++	for i := range starts {
++		starts[i] = uint32(i)<<30 | (binary.BigEndian.Uint32(seed[i*4:]) & 0x3ffffe00) | 0x100
++	}
++	return &proto.AmneziaProfile{
++		HeaderProtectionKey: derive("header-key"),
++		HeaderStarts:        starts,
++		Padding:             12 + uint32(seed[16]%16),
++		JunkCount:           4 + uint32(seed[17]%5),
++		JunkMin:             40,
++		JunkMax:             432,
++		RandomTrailers:      true,
++	}
++}
++
+ func ToSyncResponse(ctx context.Context, config *nbconfig.Config, httpConfig *nbconfig.HttpServerConfig, deviceFlowConfig *nbconfig.DeviceAuthorizationFlow, peer *nmdata.Peer, turnCredentials *Token, relayCredentials *Token, networkMap *types.NetworkMap, dnsName string, checks []*nmdata.PostureChecks, dnsCache *cache.DNSConfigCache, settings *nmdata.AccountSettingsInfo, extraSettings *types.ExtraSettings, peerGroups []string, dnsFwdPort int64) *proto.SyncResponse {
+ 	// IPv6 data in AllowedIPs and SourcePrefixes wildcard expansion depends on
+ 	// whether the target peer supports IPv6. Routes and firewall rules are already
+@@ -159,6 +189,7 @@ func ToSyncResponse(ctx context.Context, config *nbconfig.Config, httpConfig *nb
+ 	localIsProxy := peer.ProxyMeta.Embedded
+ 
+ 	peerConfig := toPeerConfig(peer, networkMap.Network, dnsName, settings, httpConfig, deviceFlowConfig, networkMap.EnableSSH, networkMap.ForceRoutingPeerDNSResolution)
++	peerConfig.Amnezia = networkAmneziaProfile(config, networkMap.Network.Identifier)
+ 	response := &proto.SyncResponse{
+ 		PeerConfig: peerConfig,
+ 		NetworkMap: &proto.NetworkMap{
+diff --git a/management/internals/shared/grpc/conversion_test.go b/management/internals/shared/grpc/conversion_test.go
+index 559699d8c..e2d275867 100644
+--- a/management/internals/shared/grpc/conversion_test.go
++++ b/management/internals/shared/grpc/conversion_test.go
+@@ -335,3 +335,12 @@ func TestToPeerConfig_RoutingPeerDNSResolution(t *testing.T) {
+ 		})
+ 	}
+ }
++
++func TestAmneziaProfileIsStableAndNetworkSpecific(t *testing.T) {
++	config := &nbconfig.Config{DataStoreEncryptionKey: "test-only-key"}
++	first := networkAmneziaProfile(config, "network-a")
++	require.NotNil(t, first)
++	require.Equal(t, first, networkAmneziaProfile(config, "network-a"))
++	require.NotEqual(t, first.HeaderProtectionKey, networkAmneziaProfile(config, "network-b").HeaderProtectionKey)
++	require.Nil(t, networkAmneziaProfile(&nbconfig.Config{}, "network-a"))
++}
+diff --git a/management/internals/shared/grpc/server.go b/management/internals/shared/grpc/server.go
+index 54f3d2f4d..7920bd294 100644
+--- a/management/internals/shared/grpc/server.go
++++ b/management/internals/shared/grpc/server.go
+@@ -902,6 +902,7 @@ func (s *Server) prepareLoginResponse(ctx context.Context, peer *nbpeer.Peer, ne
+ 		PeerConfig:    toPeerConfig(types.TwinPeer(peer), types.TwinNetwork(network), s.networkMapController.GetDNSDomain(settings), types.TwinAccountSettings(settings), s.config.HttpConfig, s.config.DeviceAuthorizationFlow, enableSSH, false),
+ 		Checks:        toProtocolChecks(ctx, postureChecks),
+ 	}
++	loginResp.PeerConfig.Amnezia = networkAmneziaProfile(s.config, network.Identifier)
+ 	setAuthToken(loginResp.NetbirdConfig, authToken)
+ 
+ 	// settings is always non-nil here, so we never emit nil — encoder returns
