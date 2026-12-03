@@ -4,6 +4,7 @@ package device
 
 import (
 	"bytes"
+	"fmt"
 	"io"
 	"net"
 	"sync"
@@ -49,14 +50,16 @@ func (b amneziaBind) Open(port uint16) ([]awgconn.ReceiveFunc, uint16, error) {
 // already-filtered forwarding responses before AWG looks up the destination.
 type amneziaTUN struct {
 	*FilteredDevice
-	events   chan awgtun.Event
-	packets  chan []byte
-	readErr  chan error
-	injected chan []byte
-	consumed chan struct{}
-	done     chan struct{}
-	workers  sync.WaitGroup
-	record   func([]byte)
+	events    chan awgtun.Event
+	packets   chan []byte
+	readErr   chan error
+	injected  chan []byte
+	consumed  chan struct{}
+	done      chan struct{}
+	workers   sync.WaitGroup
+	closeOnce sync.Once
+	closeErr  error
+	record    func([]byte)
 }
 
 func newAmneziaTUN(d *FilteredDevice, record func([]byte)) *amneziaTUN {
@@ -105,11 +108,21 @@ func (t *amneziaTUN) readHost() {
 	for {
 		n, err := t.FilteredDevice.Read(bufs, sizes, prefix)
 		if err != nil {
-			t.readErr <- err
+			select {
+			case t.readErr <- err:
+			case <-t.done:
+			}
 			return
 		}
 		if n == 0 {
 			continue
+		}
+		if n != 1 || sizes[0] < 0 || sizes[0] > len(buf)-prefix {
+			select {
+			case t.readErr <- fmt.Errorf("invalid host TUN read: packets=%d size=%d", n, sizes[0]):
+			case <-t.done:
+			}
+			return
 		}
 		select {
 		case t.packets <- buf[prefix : prefix+sizes[0]]:
@@ -170,8 +183,10 @@ func (t *amneziaTUN) inject(pkt []byte) error {
 }
 
 func (t *amneziaTUN) Close() error {
-	close(t.done)
-	err := t.FilteredDevice.Close()
-	t.workers.Wait()
-	return err
+	t.closeOnce.Do(func() {
+		close(t.done)
+		t.closeErr = t.FilteredDevice.Close()
+		t.workers.Wait()
+	})
+	return t.closeErr
 }

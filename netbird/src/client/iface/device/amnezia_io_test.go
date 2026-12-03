@@ -24,6 +24,12 @@ import (
 	pb "github.com/netbirdio/netbird/shared/management/proto"
 )
 
+func TestAmneziaTUNCloseIsIdempotent(t *testing.T) {
+	tunnel := newAmneziaTUN(newDeviceFilter(nbtest.NewChannelTUN().TUN()), func([]byte) {})
+	require.NoError(t, tunnel.Close())
+	require.NoError(t, tunnel.Close())
+}
+
 func testAmneziaDataPath(t *testing.T) {
 	t.Helper()
 	local := netip.MustParseAddr("100.64.0.1")

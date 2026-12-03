@@ -282,6 +282,18 @@ index ce8b4da..c1314e4 100644
  		wgProxyFactory: wgproxy.NewUSPFactory(iceBind, opts.MTU),
  	}
  	return wgIFace, nil
+diff --git a/client/iface/device/device_netstack_test.go b/client/iface/device/device_netstack_test.go
+index 72657a1..89b1a2c 100644
+--- a/client/iface/device/device_netstack_test.go
++++ b/client/iface/device/device_netstack_test.go
+@@ -17,6 +17,6 @@ func TestNewNetstackDevice(t *testing.T) {
+ 	nsTun := NewNetstackDevice("wtx", wgAddress, 1234, privateKey.String(), 1500, relayBind, netstack.ListenAddr())
+ 
+-	cfgr, err := nsTun.Create()
++	cfgr, err := nsTun.Create(nil, "", nil)
+ 	if err != nil {
+ 		t.Fatalf("failed to create netstack device: %v", err)
+ 	}
 diff --git a/go.mod b/go.mod
 index cc16803..2105078 100644
 --- a/go.mod
