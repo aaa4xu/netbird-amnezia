@@ -32,22 +32,6 @@
         "type": "github"
       }
     },
-    "ios-client": {
-      "flake": false,
-      "locked": {
-        "lastModified": 1796160930,
-        "narHash": "sha256-POjdeloCny7YLEFiTskZEQHx4NzX2rBzMz0JS2UzzhE=",
-        "owner": "netbirdio",
-        "repo": "ios-client",
-        "rev": "5a7b2c0eb7305eeb8ed920b4bb5ed561974809a4",
-        "type": "github"
-      },
-      "original": {
-        "owner": "netbirdio",
-        "repo": "ios-client",
-        "type": "github"
-      }
-    },
     "netbird": {
       "flake": false,
       "locked": {
@@ -84,7 +68,6 @@
       "inputs": {
         "amneziawg-tools": "amneziawg-tools",
         "android-client": "android-client",
-        "ios-client": "ios-client",
         "netbird": "netbird",
         "nixpkgs": "nixpkgs"
       }

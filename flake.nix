@@ -14,11 +14,6 @@
       flake = false;
     };
 
-    ios-client = {
-      url = "github:netbirdio/ios-client";
-      flake = false;
-    };
-
     amneziawg-tools = {
       url = "github:amnezia-vpn/amneziawg-tools";
       flake = false;
