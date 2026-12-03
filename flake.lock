@@ -1,21 +1,5 @@
 {
   "nodes": {
-    "amneziawg-tools": {
-      "flake": false,
-      "locked": {
-        "lastModified": 1786573489,
-        "narHash": "sha256-6GEb41ERhR0Hg3RbSyIHdXPSKaxugoFCmFS5S0UiZso=",
-        "owner": "amnezia-vpn",
-        "repo": "amneziawg-tools",
-        "rev": "ee0f0a9aa34ff0a0da4b3433b9512781cfe02843",
-        "type": "github"
-      },
-      "original": {
-        "owner": "amnezia-vpn",
-        "repo": "amneziawg-tools",
-        "type": "github"
-      }
-    },
     "android-client": {
       "flake": false,
       "locked": {
@@ -66,7 +50,6 @@
     },
     "root": {
       "inputs": {
-        "amneziawg-tools": "amneziawg-tools",
         "android-client": "android-client",
         "netbird": "netbird",
         "nixpkgs": "nixpkgs"

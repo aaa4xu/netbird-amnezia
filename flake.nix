@@ -13,11 +13,6 @@
       url = "github:netbirdio/android-client";
       flake = false;
     };
-
-    amneziawg-tools = {
-      url = "github:amnezia-vpn/amneziawg-tools";
-      flake = false;
-    };
   };
 
   outputs = { nixpkgs, netbird, android-client, ... }: {
