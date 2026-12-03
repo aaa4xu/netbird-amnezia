@@ -1,0 +1,37 @@
+name: Cached Android Nix build
+description: Share the Go proxy, release Maven repository and AAR between Android CI runs.
+inputs:
+  task:
+    description: update (refresh Go hash and prebuild dependencies) or build (also build APK and tests)
+    required: true
+runs:
+  using: composite
+  steps:
+    - id: restore
+      uses: actions/cache/restore@caa296126883cff596d87d8935842f9db880ef25 # v5
+      with:
+        path: ${{ runner.temp }}/netbird-nix-cache/store
+        key: android-nix-v1-${{ runner.arch }}-${{ hashFiles('flake.nix', 'flake.lock', 'android/**', 'netbird/**') }}
+        restore-keys: |
+          android-nix-v1-${{ runner.arch }}-
+
+    - shell: bash
+      env:
+        TASK: ${{ inputs.task }}
+        SAVE_CACHE: ${{ github.ref == 'refs/heads/main' && steps.restore.outputs.cache-hit != 'true' }}
+        NIX_CONFIG: |
+          experimental-features = nix-command flakes
+          access-tokens = github.com=${{ github.token }}
+      run: |
+        mkdir -p "$RUNNER_TEMP/netbird-nix-cache"
+        docker run --rm --env NIX_CONFIG --env TASK --env SAVE_CACHE --env GITHUB_RUN_NUMBER \
+          -v "$GITHUB_WORKSPACE:/src" -w /src -v "$RUNNER_TEMP/netbird-nix-cache:/cache" \
+          --entrypoint bash nixos/nix:2.36.0@sha256:746280551ddc1c72177d1a597c05eacac86dfaa18d5d649bf86411278bcd5470 \
+          ci/cached-android.sh
+
+    - if: github.ref == 'refs/heads/main' && steps.restore.outputs.cache-hit != 'true'
+      uses: actions/cache/save@caa296126883cff596d87d8935842f9db880ef25 # v5
+      with:
+        path: ${{ runner.temp }}/netbird-nix-cache/store
+        # The updater may have changed go-deps-hash.nix since the restore step.
+        key: android-nix-v1-${{ runner.arch }}-${{ hashFiles('flake.nix', 'flake.lock', 'android/**', 'netbird/**') }}

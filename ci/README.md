@@ -6,6 +6,12 @@ the Go dependency hash. A failed patch or build stays visible on the PR.
 Dispatch **Update NetBird** manually to retry the same upstream revision.
 AmneziaWG, the Android application and nixpkgs remain pinned independently.
 
+The updater prebuilds the Go proxy, release Maven repository and AAR for the
+candidate lock on `main` and saves those three Nix outputs in GitHub Actions
+Cache. Both the PR and the post-merge build can restore that snapshot; PRs do
+not publish to the shared cache. On a partial hit Nix reuses matching store
+paths and builds the missing ones. The final APK is built for each run number.
+
 ## One-time GitHub setup
 
 - Install a GitHub App on this repository with **Contents: read/write** and
