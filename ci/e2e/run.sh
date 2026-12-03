@@ -81,6 +81,9 @@ installed=true
 adb shell appops set "$app" ACTIVATE_VPN allow
 adb shell input keyevent KEYCODE_WAKEUP
 adb shell wm dismiss-keyguard
+# On the fresh API 35 AOSP image LatinIME asks for contacts on first input.
+# Keep contacts denied without letting that prompt intercept the setup-key tap.
+adb shell pm set-permission-flags com.android.inputmethod.latin android.permission.READ_CONTACTS user-fixed
 adb shell settings put secure show_ime_with_hard_keyboard 0
 adb shell am start -W -n "$app/.MainActivity"
 SETUP_KEY="$SETUP_KEY" python3 "$(dirname "$0")/android-enroll.py" "$url"
