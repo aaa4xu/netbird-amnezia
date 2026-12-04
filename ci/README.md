@@ -19,16 +19,18 @@ paths and builds the missing ones. The final APK is built for each run number.
   set variable `CI_APP_ID` and secret `CI_APP_PRIVATE_KEY`. The app token makes
   the bot's PR and merge trigger the normal PR and push workflows.
 - Enable squash merging and auto-merge. Protect `main`: require a PR, the
-  **build** and **android-tests** checks from **Android CI**, and an up-to-date
-  branch. Do not require human approval for the bot's updates or give it a bypass.
+  **build**, **android-tests** and **e2e / server-linux-android** checks,
+  and an up-to-date branch. Do not require human approval for the bot's updates or give it a bypass.
 - In the **android-prerelease** environment, set variable `ANDROID_KEY_ALIAS`
   and secrets `ANDROID_KEYSTORE_BASE64`, `ANDROID_STORE_PASSWORD`,
   `ANDROID_KEY_PASSWORD`. Use the same Android signing key across releases.
   Restrict both environments to the `main` branch.
 
-Android CI compiles an unsigned release APK and runs the AWG Go tests on an
-Android emulator, then runs the cross-platform test below on the same emulator.
-On a successful push to `main`, a separate runner signs the
+Android CI builds the unsigned release APK once. After the build, the Android
+Go tests and the reusable [cross-platform E2E workflow](../.github/workflows/e2e.yml)
+run in parallel on separate emulators. E2E downloads the unsigned APK from
+the same run. The updater only enables auto-merge after the whole run succeeds.
+On a push to `main`, the prerelease job requires both tests before it signs the
 APK and publishes it with its SHA-256 checksum as a GitHub prerelease.
 The tag and version name are `android-<versionCode>`, with `versionCode` equal
 to 10000 plus the Android CI run number. Retry the original failed run to

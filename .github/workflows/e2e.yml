@@ -1,0 +1,49 @@
+name: Cross-platform E2E
+
+on:
+  workflow_call:
+
+permissions:
+  contents: read
+
+jobs:
+  server-linux-android:
+    timeout-minutes: 50
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+
+      - name: Build and load the Linux peer and combined server
+        env:
+          NIX_CONFIG: |
+            experimental-features = nix-command flakes
+            access-tokens = github.com=${{ github.token }}
+        run: |
+          set -o pipefail
+          docker run --rm --env NIX_CONFIG -v "$GITHUB_WORKSPACE:/src:ro" -w /src \
+            --entrypoint bash nixos/nix:2.36.0@sha256:746280551ddc1c72177d1a597c05eacac86dfaa18d5d649bf86411278bcd5470 \
+            -ec 'nix build --max-jobs 1 --impure --file ci/e2e/image.nix -o /tmp/image; cat /tmp/image' | docker load
+
+      - uses: actions/download-artifact@v4
+        with:
+          name: unsigned-apk
+          path: apk
+
+      - name: Sign the test copy with a throwaway key
+        run: |
+          keytool -genkeypair -keystore "$RUNNER_TEMP/test.p12" -storepass changeit -keypass changeit \
+            -alias test -keyalg RSA -keysize 2048 -validity 1 -dname CN=E2E
+          "$ANDROID_HOME/build-tools/35.0.0/apksigner" sign --ks "$RUNNER_TEMP/test.p12" \
+            --ks-pass pass:changeit --out apk/test.apk apk/netbird-release.apk
+
+      - name: Enable emulator acceleration
+        run: sudo chmod a+rw /dev/kvm
+
+      - uses: reactivecircus/android-emulator-runner@4c44018e59b437e86cdfc41da381398f93ed8808 # v2
+        with:
+          api-level: 35
+          arch: x86_64
+          profile: pixel_4
+          script: bash ci/e2e/run.sh apk/test.apk
