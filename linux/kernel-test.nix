@@ -59,6 +59,8 @@ in pkgs.testers.runNixOSTest {
     for node in [kernel, userspace]:
         node.wait_for_unit("netbird.service")
         node.succeed(f"netbird up --disable-dns --management-url {url} --setup-key {shlex.quote(key)}", timeout=80)
+        if node == kernel:
+            initial_ifindex = kernel.succeed("cat /sys/class/net/wt0/ifindex")
 
     def verify_tunnel():
         kernel.wait_until_succeeds("ip -d link show wt0 | grep -w amneziawg", timeout=30)
@@ -69,6 +71,9 @@ in pkgs.testers.runNixOSTest {
             assert json.loads(node.succeed("netbird status --json"))["usesKernelInterface"] == (node == kernel)
 
     verify_tunnel()
+    # Enrolling the userspace peer pushes a new map to the kernel peer.
+    # An unchanged AWG profile must leave the existing tunnel in place.
+    assert kernel.succeed("cat /sys/class/net/wt0/ifindex") == initial_ifindex
     kernel.succeed("netbird down")
     kernel.wait_until_fails("ip link show wt0", timeout=30)
     kernel.succeed("netbird up", timeout=60)
