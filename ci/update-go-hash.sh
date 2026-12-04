@@ -8,10 +8,16 @@ log=$(mktemp)
 trap 'rm -f "$log"' EXIT
 if nix build --no-link "$drv^out" 2>"$log"; then exit 0; fi
 cat "$log" >&2
-hash=$(awk -v drv="$drv" '
-  /hash mismatch in fixed-output derivation/ { found = index($0, drv) != 0 }
-  found && $1 == "got:" { print $2; exit }
-' "$log")
+hash=
+mismatch=
+while IFS= read -r line || [[ -n $line ]]; do
+  if [[ $line == *'hash mismatch in fixed-output derivation'* ]]; then
+    mismatch=$line
+  elif [[ $mismatch == *"$drv"* && $line =~ ^[[:space:]]*got:[[:space:]]+([^[:space:]]+) ]]; then
+    hash=${BASH_REMATCH[1]}
+    break
+  fi
+done < "$log"
 [[ $hash =~ ^sha256-[A-Za-z0-9+/]{43}=$ ]] || exit 1
 printf '"%s"\n' "$hash" > android/go-deps-hash.nix
 nix build --no-link --no-update-lock-file "$target"
