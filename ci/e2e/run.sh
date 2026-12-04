@@ -16,18 +16,20 @@ work=$(mktemp -d)
 network=netbird-e2e-${work##*.}
 server=$network-server
 linux=$network-linux
+kernel=$network-kernel
 installed=false
 cleanup() {
   result=$?
   if (( result != 0 )); then
     "$engine" logs --tail 40 "$server" >&2 || true
     "$engine" logs --tail 40 "$linux" >&2 || true
+    "$engine" logs --tail 80 "$kernel" >&2 || true
   fi
   if $installed; then
     adb shell rm -f /data/local/tmp/netbird-e2e.xml || true
     adb uninstall "$app" >/dev/null || true
   fi
-  "$engine" rm -f "$linux" "$server" >/dev/null 2>&1 || true
+  "$engine" rm -f "$kernel" "$linux" "$server" >/dev/null 2>&1 || true
   "$engine" network rm "$network" >/dev/null 2>&1 || true
   rm -rf "$work"
 }
@@ -66,15 +68,29 @@ token=$(api -H 'Content-Type: application/json' --data \
   "$url/api/setup" | jq -er .personal_access_token)
 auth=(-H "Authorization: Token $token")
 SETUP_KEY=$(api "${auth[@]}" -H 'Content-Type: application/json' --data \
-  '{"name":"e2e","type":"reusable","expires_in":86400,"usage_limit":2,"auto_groups":[]}' \
+  '{"name":"e2e","type":"reusable","expires_in":86400,"usage_limit":3,"auto_groups":[]}' \
   "$url/api/setup-keys" | jq -er .key)
 
 "$engine" run -d --name "$linux" --hostname linux-e2e -e USER=root --network "$network" \
   --device /dev/net/tun --cap-add NET_ADMIN --cap-add NET_RAW \
   netbird-e2e:test netbird service run --log-file console >/dev/null
-peer() { "$engine" exec "$linux" "$@"; }
-retry peer test -S /var/run/netbird.sock
+userspace_peer() { "$engine" exec "$linux" "$@"; }
+retry userspace_peer test -S /var/run/netbird.sock
 timeout 90 "$engine" exec "$linux" netbird up --disable-dns --setup-key "$SETUP_KEY" --management-url "$url"
+
+# Forwarded SSH is only for test control. The VM's NetBird daemon uses the
+# bridge network to enroll normally; its VPN packets never go through SSH.
+ssh-keygen -q -t ed25519 -N '' -f "$work/guest-key"
+"$engine" run -d --name "$kernel" --network "$network" --device /dev/kvm \
+  -v "$work/guest-key.pub:/test-key.pub:ro" netbird-e2e:test run-kernel-e2e-vm >/dev/null
+guest_ip=$("$engine" inspect -f '{{range .NetworkSettings.Networks}}{{.IPAddress}}{{end}}' "$kernel")
+kernel_peer() {
+  ssh -n -F /dev/null -p 2222 -i "$work/guest-key" -o BatchMode=yes -o IdentitiesOnly=yes \
+    -o ConnectTimeout=3 -o StrictHostKeyChecking=accept-new -o UserKnownHostsFile="$work/known_hosts" \
+    "root@$guest_ip" "$@"
+}
+retry kernel_peer systemctl is-active --quiet netbird.service
+kernel_peer timeout 90 netbird up --disable-dns --setup-key "$SETUP_KEY" --management-url "$url"
 
 adb install -g "$apk"
 installed=true
@@ -88,20 +104,42 @@ adb shell settings put secure show_ime_with_hard_keyboard 0
 adb shell am start -W -n "$app/.MainActivity"
 SETUP_KEY="$SETUP_KEY" python3 "$(dirname "$0")/android-enroll.py" "$url"
 
-both_online() {
+all_online() {
   api "${auth[@]}" "$url/api/peers" > "$work/peers.json" &&
-    jq -e 'length == 2 and all(.[]; .connected == true) and ([.[].ip] | unique | length == 2)' \
-      "$work/peers.json" >/dev/null
+    jq -e 'length == 3 and all(.[]; .connected == true and (.ip | length > 0))
+           and ([.[].ip] | unique | length == 3)' "$work/peers.json" >/dev/null
 }
-retry both_online
-linux_ip=$(peer netbird status -4 | tr -d '\r\n')
-android_ip=$(jq -er --arg ip "$linux_ip" '
-  if any(.[]; .ip == $ip) then .[] | select(.ip != $ip) | .ip else empty end' "$work/peers.json")
-echo "Registered and online: Linux $linux_ip, Android $android_ip"
+retry all_online
+
+# Check which implementation is actually carrying traffic on each Linux peer.
+userspace_peer test -S /var/run/wireguard/wt0.sock
+userspace_peer netbird status --json | jq -e '.usesKernelInterface == false' >/dev/null
+kernel_peer ip -j -d link show dev wt0 | jq -e '.[0].linkinfo.info_kind == "amneziawg"' >/dev/null
+kernel_peer netbird status --json | jq -e '.usesKernelInterface == true' >/dev/null
+
+linux_ip=$(userspace_peer netbird status -4 | tr -d '\r\n')
+kernel_ip=$(kernel_peer netbird status -4 | tr -d '\r\n')
+android_ip=$(jq -er --arg linux "$linux_ip" --arg kernel "$kernel_ip" '
+  if $linux != $kernel and any(.[]; .ip == $linux) and any(.[]; .ip == $kernel)
+  then .[] | select(.ip != $linux and .ip != $kernel) | .ip else empty end' "$work/peers.json")
 find_android_tun() {
   android_tun=$(adb shell ip -o -4 addr show | awk -v ip="$android_ip" '$4 ~ /\// {split($4, a, "/"); if (a[1] == ip) print $2}')
   [[ -n $android_tun ]]
 }
 retry find_android_tun
-retry peer ping -I wt0 -c 3 -s 512 -W 2 "$android_ip"
-retry adb shell ping -I "$android_tun" -c 3 -s 512 -W 2 "$linux_ip"
+echo "Registered and online: Linux userspace $linux_ip, Linux kernel $kernel_ip, Android $android_ip"
+
+android_peer() { adb shell "$@"; }
+ping_vpn() {
+  local source=$1 interface=$2 destination=$3
+  echo "$source ($interface) -> $destination"
+  "$source" ping -I "$interface" -c 3 -s 512 -W 2 "$destination" | tee "$work/ping.log" &&
+    grep -Fq ', 0% packet loss' "$work/ping.log"
+}
+
+retry ping_vpn userspace_peer wt0 "$kernel_ip"
+retry ping_vpn kernel_peer wt0 "$linux_ip"
+retry ping_vpn userspace_peer wt0 "$android_ip"
+retry ping_vpn android_peer "$android_tun" "$linux_ip"
+retry ping_vpn kernel_peer wt0 "$android_ip"
+retry ping_vpn android_peer "$android_tun" "$kernel_ip"
