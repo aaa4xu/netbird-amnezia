@@ -34,7 +34,6 @@ jobs:
           overwrite: true
 
       - uses: actions/upload-artifact@v4
-        if: github.event_name == 'push'
         with:
           name: unsigned-apk
           path: out/netbird-release.apk
@@ -43,6 +42,7 @@ jobs:
           overwrite: true
 
   android-tests:
+    timeout-minutes: 50
     needs: build
     runs-on: ubuntu-latest
     steps:
@@ -64,9 +64,13 @@ jobs:
           arch: x86_64
           script: bash ci/run-android-tests.sh tests
 
+  e2e:
+    needs: build
+    uses: ./.github/workflows/e2e.yml
+
   prerelease:
     if: github.event_name == 'push' && github.ref == 'refs/heads/main'
-    needs: android-tests
+    needs: [android-tests, e2e]
     runs-on: ubuntu-latest
     environment: android-prerelease
     permissions:
