@@ -10,10 +10,8 @@ import (
 	"github.com/amnezia-vpn/amneziawg-go/v3/conn"
 	awg "github.com/amnezia-vpn/amneziawg-go/v3/device"
 	"github.com/amnezia-vpn/amneziawg-go/v3/tun"
-	"github.com/pion/transport/v3"
 
 	"github.com/netbirdio/netbird/client/iface/configurer"
-	"github.com/netbirdio/netbird/client/iface/wgaddr"
 )
 
 // AmneziaDevice runs AWG in-process. ICE reads a separate STUN-filtered raw socket;
@@ -26,8 +24,8 @@ type AmneziaDevice struct {
 }
 
 // NewAmneziaDevice uses the Linux link, ICE socket and native forwarding path.
-func NewAmneziaDevice(name string, address wgaddr.Address, port int, key string, mtu uint16, transportNet transport.Net, settings string) *AmneziaDevice {
-	return &AmneziaDevice{TunKernelDevice: NewKernelDevice(name, address, port, key, mtu, transportNet), settings: settings}
+func NewAmneziaDevice(base *TunKernelDevice, settings string) *AmneziaDevice {
+	return &AmneziaDevice{TunKernelDevice: base, settings: settings}
 }
 
 // Create opens a TUN and configures its AWG engine before bringing the link up.

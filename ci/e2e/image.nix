@@ -1,14 +1,14 @@
-# A disposable bridge-network container for each Linux component. Both use the
-# exact flake packages that users install, including their runtime libraries.
+# All three Linux components share a bridge but have separate network namespaces.
 let
   project = builtins.getFlake ("path:" + toString ../..);
   pkgs = project.inputs.nixpkgs.legacyPackages.x86_64-linux;
+  kernelVM = import ./kernel-vm.nix { inherit project; };
   inherit (project.packages.x86_64-linux) netbird netbird-server;
 in pkgs.dockerTools.buildLayeredImage {
   name = "netbird-e2e";
   tag = "test";
   contents = [
-    netbird netbird-server pkgs.busybox pkgs.iptables pkgs.iproute2
+    kernelVM netbird netbird-server pkgs.busybox pkgs.iptables pkgs.iproute2
     pkgs.dockerTools.caCertificates
   ];
   extraCommands = ''

@@ -21,6 +21,11 @@
       (import ./linux/module.nix self)
     ];
 
+    checks.x86_64-linux.kernel-client = import ./linux/kernel-test.nix {
+      pkgs = nixpkgs.legacyPackages.x86_64-linux;
+      module = self.nixosModules.default;
+    };
+
     packages = nixpkgs.lib.genAttrs [ "x86_64-linux" "aarch64-linux" "aarch64-darwin" ] (system:
       let
         pkgs = import nixpkgs {

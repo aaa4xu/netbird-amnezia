@@ -24,6 +24,7 @@ pkgs.applyPatches {
     ./patches/userspace-forwarding.patch
     ./patches/linux-tunnel.patch
     ./patches/android-tunnel.patch
+    ./patches/linux-kernel.patch
   ];
   patchFlags = [ "-p1" "--fuzz=0" ];
   nativeBuildInputs = [ pkgs.protobuf protocGenGo ];

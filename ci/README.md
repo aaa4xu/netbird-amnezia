@@ -39,15 +39,22 @@ produces a debug APK without signing secrets.
 
 ## Server, Linux and Android end-to-end test
 
-The test starts the flake's combined server and Linux daemon in separate
-containers on a private bridge. It boots a fresh Management account, enrolls
-Linux via the CLI and the Android app via its setup-key screen, and waits for
-the Management API to report two distinct online peers. Each client then
-pings the other's Management-assigned address, bound to its VPN interface.
-CI installs the release APK signed with a disposable test key.
+The test enrolls three peers on one fresh Management server: a Linux
+userspace client, a Linux kernel client and the Android release APK signed with
+a disposable test key. The server and userspace daemon run in separate
+containers. A third container boots a NixOS VM with the flake's kernel client
+and matching AmneziaWG module; the host only needs KVM. SSH with a per-run
+key drives commands in the guest.
 
-To reproduce on x86_64 Linux with Docker (or rootful Podman), `/dev/net/tun`,
-`adb`, Bash, curl, jq, OpenSSL and Python 3, start a **disposable** API 35
+Before testing traffic, the script requires three distinct online VPN addresses
+in Management, checks the userspace socket and the kernel link type, and
+matches the remaining address to the Android VPN interface. Every peer then
+pings each of the other two **from its own VPN interface**. All six directions
+must each return three replies to 512-byte pings within the retry window.
+
+To reproduce on x86_64 Linux with Docker (or rootful Podman), `/dev/kvm`,
+`/dev/net/tun`, OpenSSH client tools, `adb`, Bash, curl, jq, OpenSSL and
+Python 3, start a **disposable** API 35
 phone emulator with NetBird uninstalled. Run from the repository root:
 
 ```sh

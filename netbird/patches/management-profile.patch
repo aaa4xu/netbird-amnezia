@@ -45,7 +45,7 @@ index 69ad561..68fdbd8 100644
  			IP:              loginResp.GetPeerConfig().GetAddress(),
  			PubKey:          myPrivateKey.PublicKey().String(),
 -			KernelInterface: device.WireGuardModuleIsLoaded() && !netstack.IsEnabled(),
-+			KernelInterface: runtime.GOOS != "linux" && runtime.GOOS != "android" && device.WireGuardModuleIsLoaded() && !netstack.IsEnabled(),
++			KernelInterface: device.AmneziaKernelEnabled() || (runtime.GOOS != "linux" && runtime.GOOS != "android" && device.WireGuardModuleIsLoaded() && !netstack.IsEnabled()),
  			FQDN:            loginResp.GetPeerConfig().GetFqdn(),
  		}
  		c.statusRecorder.UpdateLocalPeerState(localPeerState)
@@ -139,7 +139,7 @@ index 37a75b4..4fdcc5c 100644
  	state.IPv6 = e.wgInterface.Address().IPv6String()
  	state.PubKey = e.config.WgPrivateKey.PublicKey().String()
 -	state.KernelInterface = !e.wgInterface.IsUserspaceBind()
-+	state.KernelInterface = e.config.Amnezia == nil && !e.wgInterface.IsUserspaceBind()
++	state.KernelInterface = (device.AmneziaKernelEnabled() || e.config.Amnezia == nil) && !e.wgInterface.IsUserspaceBind()
  	state.FQDN = conf.GetFqdn()
  	state.WgPort = e.config.WgPort
  
@@ -148,7 +148,7 @@ index 37a75b4..4fdcc5c 100644
  
  func (e *Engine) newWgIface() (*iface.WGIface, error) {
 +	if e.config.Amnezia != nil && runtime.GOOS != "linux" && runtime.GOOS != "android" {
-+		return nil, errors.New("this AmneziaWG profile requires a Linux or Android TUN backend")
++		return nil, errors.New("this AmneziaWG profile requires a Linux or Android backend")
 +	}
  	transportNet := e.newStdNet()
  
