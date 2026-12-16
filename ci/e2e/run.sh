@@ -17,6 +17,10 @@ network=netbird-e2e-${work##*.}
 server=$network-server
 linux=$network-linux
 kernel=$network-kernel
+gateway=$network-gateway
+phone=$network-phone
+outside=$network-outside
+probe=$network-probe
 installed=false
 if [[ -n ${E2E_DIAGNOSTICS:-} ]]; then mkdir -p "$E2E_DIAGNOSTICS"; fi
 android_diagnostics() {
@@ -33,15 +37,21 @@ cleanup() {
   result=$?
   if (( result != 0 )); then
     if $installed; then android_diagnostics; fi
-    "$engine" logs --tail 40 "$server" >&2 || true
-    "$engine" logs --tail 40 "$linux" >&2 || true
-    "$engine" logs --tail 80 "$kernel" >&2 || true
+    for container in "$server" "$linux" "$kernel" "$gateway" "$phone" "$probe"; do
+      "$engine" container inspect "$container" >/dev/null 2>&1 || continue
+      echo "Logs for $container" >&2
+      "$engine" logs --tail 80 "$container" >&2 || true
+      if [[ $container == "$gateway" ]]; then
+        "$engine" exec "$gateway" nb-gateway peer show phone-e2e >&2 || true
+      fi
+    done
   fi
   if $installed; then
     adb shell rm -f /data/local/tmp/netbird-e2e.xml || true
     adb uninstall "$app" >/dev/null || true
   fi
-  "$engine" rm -f "$kernel" "$linux" "$server" >/dev/null 2>&1 || true
+  "$engine" rm -f "$phone" "$gateway" "$probe" "$kernel" "$linux" "$server" >/dev/null 2>&1 || true
+  "$engine" network rm "$outside" >/dev/null 2>&1 || true
   "$engine" network rm "$network" >/dev/null 2>&1 || true
   rm -rf "$work"
 }
@@ -84,7 +94,7 @@ SETUP_KEY=$(api "${auth[@]}" -H 'Content-Type: application/json' --data \
   "$url/api/setup-keys" | jq -er .key)
 
 "$engine" run -d --name "$linux" --hostname linux-e2e -e USER=root -e NB_LAZY_CONN=true --network "$network" \
-  --device /dev/net/tun --cap-add NET_ADMIN --cap-add NET_RAW \
+  --device /dev/net/tun --cap-add NET_ADMIN --cap-add NET_RAW --sysctl net.ipv4.ip_forward=1 \
   netbird-e2e:test netbird service run --log-file console >/dev/null
 userspace_peer() { "$engine" exec "$linux" "$@"; }
 retry userspace_peer test -S /var/run/netbird.sock
@@ -144,10 +154,11 @@ SETUP_KEY="$SETUP_KEY" python3 "$(dirname "$0")/android-enroll.py" "$url"
 
 all_online() {
   api "${auth[@]}" "$url/api/peers" > "$work/peers.json" &&
-    jq -e 'length == 3 and all(.[]; .connected == true and (.ip | length > 0))
-           and ([.[].ip] | unique | length == 3)' "$work/peers.json" >/dev/null
+    jq -e --argjson count "$1" '
+      length == $count and all(.[]; .connected == true and (.ip | length > 0))
+      and ([.[].ip] | unique | length == $count)' "$work/peers.json" >/dev/null
 }
-retry all_online
+retry all_online 3
 
 # Check which implementation is actually carrying traffic on each Linux peer.
 userspace_peer test -S /var/run/wireguard/wt0.sock
@@ -180,3 +191,163 @@ retry ping_vpn userspace_peer wt0 "$android_ip"
 retry ping_vpn android_peer "$android_tun" "$linux_ip"
 retry ping_vpn kernel_peer wt0 "$android_ip"
 retry ping_vpn android_peer "$android_tun" "$kernel_ip"
+
+# Add a fourth peer only after the original lazy handshake and Android checks.
+# Gateway creates a one-off enrollment key. Keep the PAT and TLS key out of
+# the phone, and stream its profiles directly between the two containers.
+portal=https://portal.example.test
+mkdir "$work/credentials"
+printf '%s' "$token" > "$work/credentials/pat"
+openssl req -x509 -newkey ec -pkeyopt ec_paramgen_curve:prime256v1 -nodes -days 1 \
+  -subj /CN=portal.example.test -addext subjectAltName=DNS:portal.example.test \
+  -keyout "$work/credentials/key" -out "$work/credentials/cert"
+group=$(api "${auth[@]}" -H 'Content-Type: application/json' \
+  --data '{"name":"phones","peers":[]}' "$url/api/groups" | jq -er .id)
+# shellcheck disable=SC2016 # Resolve the address in the container.
+"$engine" run -d --name "$gateway" --network "$network" \
+  -v "$work/credentials:/credentials:ro" netbird-e2e:test sh -ec '
+    addr=$(hostname -i | cut -d" " -f1)
+    exec nb-gateway serve --management-url "$1" --endpoint "$addr:51830" \
+      --token-file /credentials/pat --portal portal.example.test \
+      --certificate /credentials/cert --tls-key /credentials/key \
+      --private-dns 127.0.0.1:53 --dns 198.51.100.2:53' sh "$url" >/dev/null
+gateway_cli() { "$engine" exec "$gateway" nb-gateway "$@"; }
+retry gateway_cli peer list
+gateway_cli peer create phone-e2e --group "$group" --output /tmp/profiles
+phone_address=$(gateway_cli peer show phone-e2e | jq -er .status.address)
+phone_ip=${phone_address%/*}
+retry all_online 4
+jq -e --arg linux "$linux_ip" --arg kernel "$kernel_ip" --arg android "$android_ip" \
+  --arg phone "$phone_ip" --arg group "$group" '
+    ([.[].ip] | sort) == ([$linux, $kernel, $android, $phone] | sort)
+    and any(.[]; .ip == $phone and .hostname == "phone-e2e" and any(.groups[]; .id == $group))
+  ' "$work/peers.json" >/dev/null
+
+"$engine" run -d --name "$phone" --network "$network" --device /dev/net/tun --cap-add NET_ADMIN \
+  -v "$work/credentials/cert:/portal.crt:ro" netbird-e2e:test amneziawg-go -f awg0 >/dev/null
+phone_peer() { "$engine" exec "$phone" "$@"; }
+retry phone_peer awg show awg0
+phone_http() { phone_peer curl -4fsS --noproxy '*' --max-time 5 --cacert /portal.crt "$@"; }
+portal_ready() {
+  phone_http "$portal/api/status" | jq -e --arg address "$phone_address" '
+    .management and .dns and .address == $address and .name == "phone-e2e"' >/dev/null
+}
+load_profile() {
+  echo "Loading $1.conf on AmneziaWG ($phone_ip)"
+  "$engine" exec "$gateway" cat "/tmp/profiles/$1.conf" |
+    "$engine" exec -i "$phone" load-awg-profile "$phone_ip"
+  retry portal_ready
+}
+check_peer_dns() {
+  local name
+  name=$(jq -er --arg ip "$1" '.[] | select(.ip == $ip) | .dns_label' "$work/peers.json") &&
+    phone_peer dig +short +tries=1 +time=2 "$name" A | grep -Fx "$1"
+}
+
+load_profile Private
+phone_peer ip route get 198.51.100.2 | grep -w eth0
+for asset in / /portal.css /portal.js; do
+  phone_http "$portal$asset" >/dev/null
+done
+for peer_ip in "$linux_ip" "$kernel_ip" "$android_ip"; do
+  retry check_peer_dns "$peer_ip"
+  retry ping_vpn phone_peer awg0 "$peer_ip"
+done
+retry ping_vpn userspace_peer wt0 "$phone_ip"
+retry ping_vpn kernel_peer wt0 "$phone_ip"
+retry ping_vpn android_peer "$android_tun" "$phone_ip"
+
+# Only the two exit nodes can reach this simulated internet. The CGI endpoint
+# returns the observed source after NAT, independently of the portal status.
+"$engine" network create --internal --subnet 198.51.100.0/24 "$outside" >/dev/null
+"$engine" network connect --ip 198.51.100.10 "$outside" "$linux"
+"$engine" network connect --ip 198.51.100.20 "$outside" "$kernel"
+# shellcheck disable=SC2016 # The HTTP server supplies REMOTE_ADDR.
+"$engine" run -d --name "$probe" --network "$outside" --ip 198.51.100.2 netbird-e2e:test sh -ec '
+  mkdir -p /www/cgi-bin
+  cat >/www/cgi-bin/ip <<\CGI
+#!/bin/sh
+printf "Content-Type: text/plain\r\n\r\n%s\n" "$REMOTE_ADDR"
+CGI
+  chmod +x /www/cgi-bin/ip
+  echo "outside.example.test 198.51.100.2" > /tmp/hosts
+  dnsd -c /tmp/hosts &
+  exec httpd -f -p 198.51.100.2:80 -h /www' >/dev/null
+
+add_exit() {
+  local id
+  id=$(jq -er --arg ip "$2" '.[] | select(.ip == $ip) | .id' "$work/peers.json")
+  api "${auth[@]}" -H 'Content-Type: application/json' --data \
+    "$(jq -nc --arg name "$1" --arg id "$id" --arg group "$group" '{
+      network_id:$name, description:$name, network:"0.0.0.0/0", peer:$id, groups:[$group],
+      enabled:true, metric:100, masquerade:true, skip_auto_apply:true
+    }')" "$url/api/routes" | jq -er .id
+}
+exit_state() {
+  phone_http "$portal/api/status" | jq -e --arg id "$1" --argjson count "$2" '
+    (.exits | length) == $count and ([.exits[] | select(.active) | .id] ==
+      (if $id == "" then [] else [$id] end))' >/dev/null
+}
+select_exit() {
+  echo "Selecting $1 on the live AmneziaWG connection"
+  phone_http -H "Origin: $portal" -H 'X-NetBird-Portal: 1' -H 'Content-Type: application/json' \
+    --data "$(jq -nc --arg id "$1" '{id:$id}')" "$portal/api/exit" >/dev/null
+  retry exit_state "$1" "$3"
+  retry check_egress "$2"
+}
+check_egress() {
+  local observed
+  observed=$(phone_http http://outside.example.test/cgi-bin/ip) || return 1
+  echo "Expected exit $1, observed $observed"
+  [[ $observed == "$1" ]]
+}
+
+load_profile Full
+phone_peer ip route get 198.51.100.2 | grep -w awg0
+add_exit userspace "$linux_ip" >/dev/null
+kernel_route=$(add_exit kernel "$kernel_ip")
+retry exit_state "" 2
+select_exit userspace 198.51.100.10 2
+select_exit kernel 198.51.100.20 2
+api "${auth[@]}" -X DELETE "$url/api/routes/$kernel_route" >/dev/null
+retry exit_state "" 1
+# Use the literal address so a DNS failure cannot mask a working default route.
+curl_status=0
+phone_http --no-show-error http://198.51.100.2/cgi-bin/ip || curl_status=$?
+if (( curl_status != 28 )); then
+  echo "Expected a timeout after exit revocation, got curl status $curl_status" >&2
+  exit 1
+fi
+retry ping_vpn phone_peer awg0 "$android_ip"
+select_exit userspace 198.51.100.10 1
+
+# Narrow the fresh account's default rule while the exit is active. Both
+# devices must still reach Linux, but the phone must lose access to Android.
+policy=$(api "${auth[@]}" "$url/api/policies" | jq -er 'select(length == 1) | .[0].id')
+all=$(api "${auth[@]}" "$url/api/groups" | jq -er '.[] | select(.name == "All") | .id')
+linux_group=$(api "${auth[@]}" -H 'Content-Type: application/json' --data \
+  "$(jq -c --arg ip "$linux_ip" '{name:"linux",peers:[.[] | select(.ip == $ip) | .id]}' "$work/peers.json")" \
+  "$url/api/groups" | jq -er .id)
+allow_destinations() {
+  api "${auth[@]}" -X PUT -H 'Content-Type: application/json' --data \
+    "$(jq -nc --arg src "$all" --arg dst "$1" '{
+      name:"E2E", enabled:true, rules:[{name:"allowed peers", enabled:true,
+        sources:[$src], destinations:[$dst], bidirectional:true, action:"accept", protocol:"all"}]
+    }')" "$url/api/policies/$policy" >/dev/null
+}
+android_blocked() {
+  local rc=0
+  phone_peer ping -I awg0 -c 2 -s 512 -W 2 "$android_ip" > "$work/blocked.log" || rc=$?
+  (( rc == 1 )) && grep -Fq ', 100% packet loss' "$work/blocked.log"
+}
+allow_destinations "$linux_group"
+retry android_blocked
+echo "NetBird ACL blocked AmneziaWG to Android with the exit still selected"
+retry ping_vpn phone_peer awg0 "$linux_ip"
+retry ping_vpn android_peer "$android_tun" "$linux_ip"
+retry check_egress 198.51.100.10
+allow_destinations "$all"
+retry ping_vpn phone_peer awg0 "$android_ip"
+gateway_cli peer delete phone-e2e
+retry all_online 3
+jq -e --arg phone "$phone_ip" 'all(.[]; .ip != $phone)' "$work/peers.json" >/dev/null
