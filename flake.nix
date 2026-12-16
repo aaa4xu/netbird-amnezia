@@ -5,12 +5,12 @@
     nixpkgs.url = "github:NixOS/nixpkgs/nixos-unstable";
 
     netbird = {
-      url = "github:netbirdio/netbird";
+      url = "github:netbirdio/netbird/refs/tags/v0.85.1";
       flake = false;
     };
 
     android-client = {
-      url = "github:netbirdio/android-client";
+      url = "github:netbirdio/android-client/refs/tags/v0.6.5";
       flake = false;
     };
   };

@@ -2,13 +2,16 @@
 
 ## Updating NetBird manually
 
-The NetBird core revision is pinned in `flake.lock`. To upgrade it, run the
-following from the repository root on x86_64 Linux with Nix.
+NetBird core and the Android app use independent stable release tags in
+`flake.nix`. Choose a release from [NetBird](https://github.com/netbirdio/netbird/releases/latest)
+or [Android](https://github.com/netbirdio/android-client/releases/latest) and
+change the corresponding `refs/tags/v...` in the `netbird` or `android-client`
+URL. Then run the following from the repository root on x86_64 Linux with Nix.
 
 ```sh
-nix flake update netbird --flake path:.
+nix flake lock path:.
 bash ci/update-go-hash.sh
-nix build --no-link --no-update-lock-file path:.#android-aar
+nix build --no-link --no-update-lock-file path:.#android-client
 ```
 
 The hash script first applies the client and Management patches and regenerates
@@ -18,8 +21,8 @@ rerun the script with the same lock. Keep `--fuzz=0`. The script only writes
 dependency builds for the Linux client, server and Android in a temporary copy.
 Run `python3 -B ci/test_go_hash.py` to test the script offline.
 
-Review the lock, patches, tests and hashes together in one PR. The Android
-application, AmneziaWG and nixpkgs are pinned independently.
+Review the tags, locked commits, patches, tests and hashes together in one PR.
+AmneziaWG and nixpkgs are pinned independently.
 
 ## Nix cache
 
