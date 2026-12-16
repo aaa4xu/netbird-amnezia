@@ -3,15 +3,16 @@
     "android-client": {
       "flake": false,
       "locked": {
-        "lastModified": 1795688297,
-        "narHash": "sha256-318E1ZIQq5Y3jpy7eBqCHF0pXeuhilmfXJPMn+37ANE=",
+        "lastModified": 1796669769,
+        "narHash": "sha256-Fr8OXNjzqaldfQvdK8Jnv1FSUWTzn5LzA2G49awR364=",
         "owner": "netbirdio",
         "repo": "android-client",
-        "rev": "317717599e0a4a7296de9024bb64105e830cd6bc",
+        "rev": "2370dfa80de8906dd445ea81c40c8d89931b8cea",
         "type": "github"
       },
       "original": {
         "owner": "netbirdio",
+        "ref": "refs/tags/v0.6.5",
         "repo": "android-client",
         "type": "github"
       }
@@ -19,15 +20,16 @@
     "netbird": {
       "flake": false,
       "locked": {
-        "lastModified": 1797432691,
-        "narHash": "sha256-tBRhXlUKL+ftxigAKkArCLxLOQK1Asuq5HOWsf+/BbM=",
+        "lastModified": 1797008128,
+        "narHash": "sha256-2YULryoX6N0mqUV6hGZ2ThXb/0i4RPntmjA27CbihCU=",
         "owner": "netbirdio",
         "repo": "netbird",
-        "rev": "78cf128fa30ae0731da80b628773411f91fc3404",
+        "rev": "27ae3fa4dd0a6de7e9ace81dffa3b87d6de74c31",
         "type": "github"
       },
       "original": {
         "owner": "netbirdio",
+        "ref": "refs/tags/v0.85.1",
         "repo": "netbird",
         "type": "github"
       }
