@@ -30,7 +30,7 @@ candidate locally. Use a disposable checkout if testing an upstream revision.
 ## Nix cache
 
 The [shared setup action](../.github/actions/setup-nix/action.yml) installs
-Nix 2.36.0 directly on the runner for the updater, Android builds and E2E.
+Nix 2.36.0 directly on the runner for the updater, Android builds and E2E image build.
 Magic Nix Cache stores individual Nix outputs in GitHub Actions Cache with
 FlakeHub disabled. Docker still loads and runs the E2E image.
 
@@ -38,8 +38,7 @@ The updater prebuilds the Go proxy, release Maven repository and AAR for the
 candidate lock on `main`. Both the PR and the post-merge build can reuse these
 outputs. Cache entries written by a PR are scoped to that PR. A cache miss
 falls back to a normal Nix build. The release APK includes the run number,
-and the Android Go tests compile separately in `nix develop`. Jobs exchange
-the APK and test binaries through workflow artifacts.
+and the Android Go tests compile separately in `nix develop`.
 
 ## One-time GitHub setup
 
@@ -47,7 +46,7 @@ the APK and test binaries through workflow artifacts.
   **Pull requests: read/write**. In the **netbird-updater** Actions environment,
   set variable `CI_APP_ID` and secret `CI_APP_PRIVATE_KEY`. The app token makes
   the bot's PR and merge trigger the normal PR and push workflows.
-- Enable squash merging. Protect `main`: require a PR, the
+- Enable squash merging. Protect `main` by requiring a PR, the
   **build**, **android-tests** and **e2e / server-linux-android** checks,
   and an up-to-date branch. Do not require human approval for the bot's updates or give it a bypass.
 - In the **android-prerelease** environment, set variable `ANDROID_KEY_ALIAS`
@@ -55,10 +54,16 @@ the APK and test binaries through workflow artifacts.
   `ANDROID_KEY_PASSWORD`. Use the same Android signing key across releases.
   Restrict both environments to the `main` branch.
 
-Android CI builds the unsigned release APK once. After the build, the Android
-Go tests and the reusable [cross-platform E2E workflow](../.github/workflows/e2e.yml)
-run in parallel on separate emulators. E2E downloads the unsigned APK from
-the same run. The updater requests a merge only after the whole run succeeds.
+Android CI starts two builds in parallel. `build` produces the unsigned release
+APK and Go test binaries. `e2e-image` builds the Docker image and uploads the
+gzip archive as a one-day artifact. Android Go tests can start as soon as
+`build` succeeds. The [cross-platform E2E workflow](../.github/workflows/e2e.yml)
+waits for both builds, downloads the image and APK from the same run and
+signs a test copy of the APK. If either build fails, the required E2E check
+fails before downloading artifacts or starting an emulator. Each test job
+uses its own emulator.
+
+The updater requests a merge only after the whole run succeeds.
 On a push to `main`, the prerelease job requires both tests before it signs the
 APK and publishes it with its SHA-256 checksum as a GitHub prerelease.
 The tag and version name are `android-<versionCode>`, with `versionCode` equal
