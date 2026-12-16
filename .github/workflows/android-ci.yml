@@ -45,6 +45,33 @@ jobs:
           if-no-files-found: error
           overwrite: true
 
+  e2e-image:
+    timeout-minutes: 50
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+
+      - name: Test Android enrollment dialog handling
+        run: python3 -B -m unittest discover -s ci/e2e
+
+      - uses: ./.github/actions/setup-nix
+
+      - name: Build the E2E image with the server, Linux userspace peer and kernel VM
+        run: |
+          nix build --max-jobs 1 --impure --file ci/e2e/image.nix \
+            --out-link "$RUNNER_TEMP/netbird-e2e.tar.gz"
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: e2e-image
+          path: ${{ runner.temp }}/netbird-e2e.tar.gz
+          compression-level: 0
+          if-no-files-found: error
+          retention-days: 1
+          overwrite: true
+
   android-tests:
     timeout-minutes: 50
     needs: build
@@ -69,8 +96,12 @@ jobs:
           script: bash ci/run-android-tests.sh tests
 
   e2e:
-    needs: build
+    needs: [build, e2e-image]
+    # Keep the existing required E2E check red when either build fails.
+    if: ${{ !cancelled() }}
     uses: ./.github/workflows/e2e.yml
+    with:
+      builds-succeeded: ${{ needs.build.result == 'success' && needs.e2e-image.result == 'success' }}
 
   prerelease:
     if: github.event_name == 'push' && github.ref == 'refs/heads/main'
