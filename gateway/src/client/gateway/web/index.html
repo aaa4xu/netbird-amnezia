@@ -1,0 +1,43 @@
+<!doctype html>
+<html lang="ru">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+  <meta name="theme-color" content="#f5f6f7">
+  <title>NetBird · Выход в интернет</title>
+  <link rel="stylesheet" href="/portal.css">
+  <script src="/portal.js" defer></script>
+</head>
+<body>
+<main>
+  <header>
+    <svg viewBox="0 0 32 32" width="32" height="32" aria-hidden="true">
+      <rect width="32" height="32" rx="9" fill="#133633"/>
+      <path d="M7 22L15 10L18 22L25 10" stroke="#90efcd" fill="none" stroke-width="2.5" stroke-linecap="round"/>
+    </svg>
+    <strong>NetBird</strong>
+    <span id="mgmt">Подключение…</span>
+  </header>
+  <section class="summary">
+    <svg id="map" viewBox="0 0 260 210" preserveAspectRatio="xMaxYMid slice" aria-hidden="true">
+      <g id="lines"></g>
+      <circle cx="185" cy="85" r="13" fill="#8efadf" opacity=".22"/>
+      <circle cx="185" cy="85" r="5" fill="#b5ffe5"/>
+    </svg>
+    <div class="label">Устройство</div>
+    <h1 id="device">Загрузка…</h1>
+    <div id="address"></div>
+    <div class="stats">
+      <span>↓ <b id="rx">—</b></span>
+      <span>↑ <b id="tx">—</b></span>
+      <span id="dns">DNS</span>
+    </div>
+  </section>
+  <h2>Выход в интернет</h2>
+  <p>Выберите сервер для профиля Full. В профиле Private интернет идёт через вашего провайдера.</p>
+  <div id="notice" role="status" aria-live="polite"></div>
+  <div id="exits" role="group" aria-label="Доступные серверы"></div>
+  <footer>Задержка измеряется от шлюза. При смене выхода приложениям может понадобиться заново установить соединения.</footer>
+</main>
+</body>
+</html>

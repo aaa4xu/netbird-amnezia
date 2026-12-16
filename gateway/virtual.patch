@@ -1,0 +1,90 @@
+--- a/client/iface/configurer/amnezia_mobile.go
++++ b/client/iface/configurer/amnezia_mobile.go
+@@ -1,4 +1,4 @@
+-//go:build android
++//go:build linux
+ 
+ package configurer
+ 
+--- a/client/iface/configurer/amnezia_activity.go
++++ b/client/iface/configurer/amnezia_activity.go
+@@ -1,4 +1,4 @@
+-//go:build android
++//go:build linux
+ 
+ package configurer
+ 
+--- a/client/iface/device/amnezia_io.go
++++ b/client/iface/device/amnezia_io.go
+@@ -1,4 +1,4 @@
+-//go:build android
++//go:build linux
+ 
+ package device
+ 
+--- a/client/iface/iface_new_linux.go
++++ b/client/iface/iface_new_linux.go
+@@ -3,8 +3,6 @@
+ package iface
+ 
+ import (
+-	"errors"
+-
+ 	"github.com/netbirdio/netbird/client/iface/device"
+ 	"github.com/netbirdio/netbird/client/iface/netstack"
+ 	"github.com/netbirdio/netbird/client/iface/wgproxy"
+@@ -13,7 +11,7 @@
+ // NewWGIFace Creates a new WireGuard interface instance
+ func NewWGIFace(opts WGIFaceOpts) (*WGIface, error) {
+ 	if netstack.IsEnabled() {
+-		return nil, errors.New("AmneziaWG on Linux does not support netstack mode")
++		return newVirtualInterface(opts)
+ 	}
+ 	base := device.NewKernelDevice(opts.IFaceName, opts.Address, opts.WGPort, opts.WGPrivKey, opts.MTU, opts.TransportNet)
+ 	var tun WGTunDevice
+--- a/client/internal/engine.go
++++ b/client/internal/engine.go
+@@ -1824,10 +1824,9 @@
+ 		}
+ 	}
+ 
+-	protoDNSConfig := networkMap.GetDNSConfig()
+-	if protoDNSConfig == nil {
+-		protoDNSConfig = &mgmProto.DNSConfig{}
+-	}
++	// Virtual peers have per-profile DNS listeners in the worker.
++	VirtualNetworkChanging()
++	protoDNSConfig := &mgmProto.DNSConfig{}
+ 
+ 	dnsConfig := toDNSConfig(protoDNSConfig, e.wgInterface.Address())
+ 
+@@ -1841,7 +1840,7 @@
+ 
+ 	// apply routes first, route related actions might depend on routing being enabled
+ 	done = e.phase("routes_classify")
+-	routes := toRoutes(networkMap.GetRoutes())
++	routes := virtualRoutes(networkMap.GetRoutes())
+ 	serverRoutes, clientRoutes := e.routeManager.ClassifyRoutes(routes)
+ 
+ 	// lazy mgr needs to be aware of which routes are available before they are applied
+@@ -1886,6 +1885,9 @@
+ 	done()
+ 
+ 	e.networkSerial = serial
++	if e.firewall != nil && e.acl != nil {
++		VirtualNetworkReady(e, networkMap)
++	}
+ 
+ 	return nil
+ }
+--- a/client/embed/embed.go
++++ b/client/embed/embed.go
+@@ -311,7 +311,7 @@
+ 		connectOpts = append(connectOpts, internal.WithInMemoryState())
+ 	}
+ 	client := internal.NewConnectClient(ctx, c.config, c.recorder, connectOpts...)
+-	client.SetSyncResponsePersistence(true)
++	client.SetSyncResponsePersistence(false)
+ 
+ 	// either startup error (permanent backoff err) or nil err (successful engine up)
+ 	// TODO: make after-startup backoff err available
