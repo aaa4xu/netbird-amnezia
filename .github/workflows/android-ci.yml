@@ -2,7 +2,6 @@ name: Android CI
 
 on:
   pull_request:
-    branches: [main]
   push:
     branches: [main]
 
@@ -58,7 +57,7 @@ jobs:
 
       - uses: ./.github/actions/setup-nix
 
-      - name: Build the E2E image with the server, Linux userspace peer and kernel VM
+      - name: Build the E2E image with NetBird, the kernel VM, Gateway and AmneziaWG
         run: |
           nix build --max-jobs 1 --impure --file ci/e2e/image.nix \
             --out-link "$RUNNER_TEMP/netbird-e2e.tar.gz"
