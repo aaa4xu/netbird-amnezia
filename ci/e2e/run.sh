@@ -111,11 +111,23 @@ lazy_idle() {
   "$1" netbird status --json | jq -e '
     .lazyConnectionEnabled and .peers.total == 1 and .peers.connected == 0' >/dev/null
 }
+wait_for_lazy_replay() {
+  # The first ping can return while the peer is still in wgConfigWorkaround.
+  # Poll only the log so we never trigger a second connection attempt.
+  local deadline=$((SECONDS + 3))
+  until "$engine" logs "$linux" 2>&1 | grep -E 'reinjected lazy handshake \([5-9] datagrams\)' >/dev/null; do
+    if (( SECONDS >= deadline )); then
+      echo "Timed out waiting for lazy handshake replay (5-9 datagrams) after the first ping" >&2
+      return 1
+    fi
+    sleep 0.1
+  done
+}
 retry lazy_idle userspace_peer
 retry lazy_idle kernel_peer
 kernel_ip=$(kernel_peer netbird status -4 | tr -d '\r\n')
 userspace_peer ping -I wt0 -c 1 -W 12 "$kernel_ip"
-"$engine" logs "$linux" 2>&1 | grep -E 'reinjected lazy handshake \([5-9] datagrams\)' >/dev/null
+wait_for_lazy_replay
 
 # Wait for the full APK to be available before the cold start under KVM load.
 adb install --no-incremental -g "$apk"
