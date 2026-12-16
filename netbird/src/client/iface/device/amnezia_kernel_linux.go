@@ -26,7 +26,8 @@ func (t *AmneziaKernelDevice) Create() (_ WGConfigurer, err error) {
 		return nil, errors.New("AmneziaWG kernel device already created")
 	}
 
-	if err := validateAmneziaProfile(t.profile, t.mtu); err != nil {
+	settings, err := amneziaConfig(t.profile, t.mtu)
+	if err != nil {
 		return nil, err
 	}
 
@@ -66,7 +67,7 @@ func (t *AmneziaKernelDevice) Create() (_ WGConfigurer, err error) {
 			err = errors.Join(err, t.Close())
 		}
 	}()
-	cfg, err := configurer.NewAmneziaKernelConfigurer(t.name, t.profile)
+	cfg, err := configurer.NewAmneziaKernelConfigurer(t.name, settings)
 	if err != nil {
 		return nil, err
 	}

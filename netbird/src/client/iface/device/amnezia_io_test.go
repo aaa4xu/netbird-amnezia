@@ -3,7 +3,6 @@
 package device
 
 import (
-	"bytes"
 	"fmt"
 	"net"
 	"net/netip"
@@ -21,7 +20,6 @@ import (
 	"github.com/netbirdio/netbird/client/iface/bind"
 	"github.com/netbirdio/netbird/client/iface/wgaddr"
 	proxybind "github.com/netbirdio/netbird/client/iface/wgproxy/bind"
-	pb "github.com/netbirdio/netbird/shared/management/proto"
 )
 
 func TestAmneziaTUNCloseIsIdempotent(t *testing.T) {
@@ -34,7 +32,7 @@ func testAmneziaDataPath(t *testing.T) {
 	t.Helper()
 	local := netip.MustParseAddr("100.64.0.1")
 	remote := netip.MustParseAddr("100.64.0.2")
-	settings, err := AmneziaSettings(&pb.AmneziaProfile{HeaderProtectionKey: bytes.Repeat([]byte{23}, 32), Padding: 16, HeaderStarts: []uint32{512, 1024, 2048, 4096}, RandomTrailers: true}, 1280)
+	settings, err := AmneziaSettings(testAmneziaProfile(), 1280)
 	require.NoError(t, err)
 	localKey, err := wgtypes.GeneratePrivateKey()
 	require.NoError(t, err)

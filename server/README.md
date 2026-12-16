@@ -54,3 +54,20 @@ in the runtime environment file; `settings` is written into the Nix store.
 
 After `nixos-rebuild switch`, check `systemctl status netbird-awg-server` and
 `curl -fsS https://vpn.example.org/oauth2/.well-known/openid-configuration`.
+
+## AmneziaWG 3.1 profile
+
+Management derives a 32-byte header protection key per network and sends it
+with the shared prefix length (12–27 bytes), junk settings (4–8 packets of
+40–432 bytes) and random trailers on login and sync. The Android and Linux
+peers apply the same profile. Management itself does not terminate the tunnel.
+
+With header protection enabled, the peers use the standard message types
+(1, 2, 3, 4) and equal S1–S4, following the [AmneziaWG recommendations](https://docs.amnezia.org/documentation/amnezia-wg/).
+Both backends use the AWG 3.1 ranges from [wgctrl-go v1.3.1](https://github.com/Jipok/wgctrl-go/blob/v1.3.1/wgtypes/types.go#L589-L594)
+for protocol timings, handshake attempts and transport padding. The transport
+padding takes precedence over random trailers for data packets. Handshakes
+still use random trailers. Cookie flood protection remains enabled.
+
+Deploy the server and peers together. Clients that require custom header
+ranges cannot use this profile.
