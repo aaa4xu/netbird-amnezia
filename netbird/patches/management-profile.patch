@@ -37,7 +37,7 @@ index e698702..7ddae4b 100644
  func (w *WGIface) GetStats() (map[string]configurer.WGStats, error) {
  	if w.configurer == nil {
 diff --git a/client/internal/connect.go b/client/internal/connect.go
-index 69ad561..68fdbd8 100644
+index 44c696f..a46e49b 100644
 --- a/client/internal/connect.go
 +++ b/client/internal/connect.go
 @@ -420,7 +420,7 @@ func (c *ConnectClient) run(mobileDependency MobileDependency, runningChan chan
@@ -49,8 +49,8 @@ index 69ad561..68fdbd8 100644
  			FQDN:            loginResp.GetPeerConfig().GetFqdn(),
  		}
  		c.statusRecorder.UpdateLocalPeerState(localPeerState)
-@@ -709,6 +709,7 @@ func createEngineConfig(key wgtypes.Key, config *profilemanager.Config, peerConf
- 	}
+@@ -712,6 +712,7 @@ func createEngineConfig(key wgtypes.Key, config *profilemanager.Config, peerConf
+ 	mlkemEnabled, mlkemStrict := config.MLKEMInEffect()
  
  	engineConf := &EngineConfig{
 +		Amnezia:                       peerConfig.GetAmnezia(),
@@ -152,20 +152,20 @@ diff --git a/client/internal/engine.go b/client/internal/engine.go
  		Address:      e.config.WgAddr,
  		WGPort:       e.config.WgPort,
 diff --git a/shared/management/proto/management.proto b/shared/management/proto/management.proto
-index 514363e..8343fe4 100644
+index 458c972..2be60a2 100644
 --- a/shared/management/proto/management.proto
 +++ b/shared/management/proto/management.proto
-@@ -433,6 +433,7 @@ message PeerConfig {
+@@ -443,6 +443,7 @@ message PeerConfig {
  
    // IPv6 overlay address as compact bytes: 16 bytes IP + 1 byte prefix length.
    bytes address_v6 = 9;
 +  AmneziaProfile amnezia = 10;
- }
  
- message AutoUpdateSettings {
-@@ -1332,3 +1333,15 @@ message UserIDList {
- message PeerIndexSet {
-   repeated uint32 peer_indexes = 1;
+   // pqMlkemMode is the minimum ML-KEM mode Management requires of this peer. The
+   // client runs max(local mode, pqMlkemMode), ordered off < permissive < strict, so
+@@ -1379,3 +1380,15 @@ enum PQMLKEMMode {
+   // Run ML-KEM and block traffic to a peer until the ML-KEM key is established.
+   PQMLKEMModeStrict = 2;
  }
 +
 +// AmneziaProfile is the shared AWG 3.1 wire format for one overlay.

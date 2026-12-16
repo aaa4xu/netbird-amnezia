@@ -234,7 +234,7 @@ diff --git a/client/internal/peerstore/store.go b/client/internal/peerstore/stor
 diff --git a/client/internal/peer/conn.go b/client/internal/peer/conn.go
 --- a/client/internal/peer/conn.go
 +++ b/client/internal/peer/conn.go
-@@ -155,9 +155,9 @@
+@@ -209,9 +209,9 @@
  	metricsRecorder MetricsRecorder
  	metricsStages   *MetricsStages
  
@@ -244,9 +244,9 @@ diff --git a/client/internal/peer/conn.go b/client/internal/peer/conn.go
 -	pendingFirstPacket []byte
 +	pendingFirstPackets [][]byte
  
- 	// iceActiveGen counts the times ICE became the active path, so an underlay
- 	// mark can tell the lost P2P path from one negotiated after the change.
-@@ -175,33 +175,31 @@
+ 	// pqStrictSentinelKey is a per-conn random sentinel PSK used in PQ strict mode to
+ 	// fail closed: it is programmed until the real ML-KEM PSK is derived, so no session
+@@ -233,33 +233,31 @@
  	until     time.Time
  }
  
@@ -301,7 +301,7 @@ diff --git a/client/internal/peer/conn.go b/client/internal/peer/conn.go
  }
  
  // NewConn creates a new not opened Conn to the remote peer.
-@@ -240,13 +238,13 @@
+@@ -308,13 +306,13 @@
  	return conn.open(engineCtx, nil)
  }
  
@@ -322,7 +322,7 @@ diff --git a/client/internal/peer/conn.go b/client/internal/peer/conn.go
  	conn.mu.Lock()
  	defer conn.mu.Unlock()
  
-@@ -301,9 +299,7 @@
+@@ -369,9 +367,7 @@
  		defer conn.wg.Done()
  		conn.guard.Start(conn.ctx, conn.onGuardEvent)
  	}()
@@ -333,7 +333,7 @@ diff --git a/client/internal/peer/conn.go b/client/internal/peer/conn.go
  	conn.opened = true
  	return nil
  }
-@@ -498,7 +494,7 @@
+@@ -570,7 +566,7 @@
  		conn.wgProxyRelay.RedirectAs(ep)
  	}
  
@@ -342,9 +342,9 @@ diff --git a/client/internal/peer/conn.go b/client/internal/peer/conn.go
  
  	conn.currentConnPriority = priority
  	conn.iceActiveGen++
-@@ -628,7 +624,7 @@
- 
+@@ -710,7 +706,7 @@
  	wgConfigWorkaround()
+ 	conn.reapplyPQPSK(presharedKey)
  
 -	conn.injectPendingFirstPacket(wgProxy, nil)
 +	conn.injectPendingFirstPackets(wgProxy, nil)

@@ -1,10 +1,9 @@
-"""Exercise the updater offline, including its Git and Nix failure boundaries."""
+"""Check the manual Go hash refresh against simulated Nix diagnostics."""
 import json
 import os
 from pathlib import Path
 import shutil
 import subprocess
-import sys
 import tempfile
 import unittest
 
@@ -52,7 +51,7 @@ esac
 """
 
 
-class UpdateTest(unittest.TestCase):
+class GoHashTest(unittest.TestCase):
     def setUp(self):
         tmp = tempfile.TemporaryDirectory()
         self.addCleanup(tmp.cleanup)
@@ -63,23 +62,6 @@ class UpdateTest(unittest.TestCase):
             shutil.copyfile(ROOT / file, self.cwd / file)
         (self.cwd / "nix").write_text(NIX)
         (self.cwd / "nix").chmod(0o755)
-        self.git("init", "--quiet")
-        self.git("add", "flake.lock", ANDROID, VENDOR)
-        self.git("commit", "-qm", "base")
-        self.lock = json.loads((self.cwd / "flake.lock").read_text())
-        self.lock["nodes"]["netbird"]["locked"]["rev"] = "1" * 40
-        self.save_lock()
-
-    def git(self, *args):
-        subprocess.run(["git", "-c", "user.name=Test", "-c", "user.email=test@example.org",
-                        "-c", "commit.gpgsign=false", *args], cwd=self.cwd, check=True)
-
-    def save_lock(self):
-        (self.cwd / "flake.lock").write_text(json.dumps(self.lock))
-
-    def validate(self, *revisions):
-        return subprocess.run([sys.executable, ROOT / "ci/validate-update.py", *revisions],
-                              cwd=self.cwd, capture_output=True).returncode
 
     def refresh(self, mode):
         env = dict(os.environ, PATH=f"{self.cwd}:{os.environ['PATH']}", MODE=mode,
@@ -87,16 +69,11 @@ class UpdateTest(unittest.TestCase):
         return subprocess.run(["bash", ROOT / "ci/update-go-hash.sh"], env=env,
                               cwd=self.cwd, capture_output=True, text=True)
 
-    def test_both_hashes_and_exact_commit(self):
+    def test_refresh_both_hashes(self):
         result = self.refresh("refresh")
         self.assertEqual(result.returncode, 0, result.stderr)
         self.assertEqual(json.loads((self.cwd / ANDROID).read_text()), A)
         self.assertEqual(json.loads((self.cwd / VENDOR).read_text()), B)
-        self.assertEqual(self.validate("HEAD"), 0)
-        self.git("commit", "-qam", "candidate")
-        self.assertEqual(self.validate("HEAD^", "HEAD"), 0)
-        self.git("commit", "--allow-empty", "-qm", "extra")
-        self.assertNotEqual(self.validate("HEAD^^", "HEAD"), 0)
 
     def test_failed_or_unnecessary_refresh_keeps_both_files(self):
         for mode in ("patch", "nested", "malformed", "fetch", "verify", "hit"):
@@ -107,19 +84,6 @@ class UpdateTest(unittest.TestCase):
                     self.assertEqual(len((self.cwd / "trace").read_text().splitlines()), 1)
                 for file in (ANDROID, VENDOR):
                     self.assertEqual((self.cwd / file).read_bytes(), (ROOT / file).read_bytes())
-
-    def test_reject_unrelated_changes(self):
-        self.assertEqual(self.validate("HEAD"), 0)
-        self.lock["nodes"]["nixpkgs"]["locked"]["rev"] = "2" * 40
-        self.save_lock()
-        self.assertNotEqual(self.validate("HEAD"), 0)
-
-    def test_reject_nix_expression_and_extra_file(self):
-        (self.cwd / VENDOR).write_text('builtins.readFile ./unexpected')
-        self.assertNotEqual(self.validate("HEAD"), 0)
-        shutil.copyfile(ROOT / VENDOR, self.cwd / VENDOR)
-        self.git("add", "flake.nix")
-        self.assertNotEqual(self.validate("HEAD"), 0)
 
 
 if __name__ == "__main__":

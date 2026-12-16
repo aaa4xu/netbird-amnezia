@@ -19,11 +19,11 @@
     "netbird": {
       "flake": false,
       "locked": {
-        "lastModified": 1796311115,
-        "narHash": "sha256-snn/5tfA6hbOgT9Lu5FDs4dwtdsAdh/UWZRMet4PIZg=",
+        "lastModified": 1797432691,
+        "narHash": "sha256-tBRhXlUKL+ftxigAKkArCLxLOQK1Asuq5HOWsf+/BbM=",
         "owner": "netbirdio",
         "repo": "netbird",
-        "rev": "34d7bff7ed33076fe4981743c4fa879234bfe6bd",
+        "rev": "78cf128fa30ae0731da80b628773411f91fc3404",
         "type": "github"
       },
       "original": {
