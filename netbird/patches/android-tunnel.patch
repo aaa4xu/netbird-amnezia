@@ -85,7 +85,7 @@ index 08a766e..368b73a 100644
  package configurer
  
 diff --git a/client/iface/configurer/kernel_unix.go b/client/iface/configurer/kernel_unix.go
-index afe1300..e53ba50 100644
+index f36be61..559e2ec 100644
 --- a/client/iface/configurer/kernel_unix.go
 +++ b/client/iface/configurer/kernel_unix.go
 @@ -1,4 +1,4 @@
@@ -94,35 +94,15 @@ index afe1300..e53ba50 100644
  
  package configurer
  
-@@ -139,7 +139,9 @@
- 		return err
- 	}
+diff --git a/client/iface/configurer/presharedkeys.go b/client/iface/configurer/presharedkeys.go
+index 3988cf5..2a7f373 100644
+--- a/client/iface/configurer/presharedkeys.go
++++ b/client/iface/configurer/presharedkeys.go
+@@ -1,4 +1,4 @@
+-//go:build (linux && !android) || freebsd
++//go:build linux || freebsd
  
--	allowedIPs, err := c.peerAllowedIPs(peerKeyParsed)
-+	// Rosenpass may have rotated the PSK since UpdatePeer. Snapshot the
-+	// device before removing the peer, and abort if the read failed.
-+	peer, err := c.getPeer(peerKeyParsed)
- 	if err != nil {
- 		return err
- 	}
-@@ -155,7 +157,8 @@
- 
- 	reAddPeerCfg := wgtypes.PeerConfig{
- 		PublicKey:         peerKeyParsed,
--		AllowedIPs:        prefixesToIPNets(allowedIPs),
-+		PresharedKey:      &peer.PresharedKey,
-+		AllowedIPs:        peer.AllowedIPs,
- 		ReplaceAllowedIPs: true,
- 	}
- 
-@@ -163,7 +166,7 @@
- 		c.allowedIPs.forget(peerKeyParsed)
- 		return fmt.Errorf(
- 			"re-add peer %s to interface %s with allowed IPs %v: %w",
--			peerKey, c.deviceName, allowedIPs, err,
-+			peerKey, c.deviceName, peer.AllowedIPs, err,
- 		)
- 	}
+ package configurer
  
 diff --git a/client/iface/device/device_android.go b/client/iface/device/device_android.go
 index 0c6b1c0..8c94dbc 100644
