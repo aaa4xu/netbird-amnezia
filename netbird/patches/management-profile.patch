@@ -103,18 +103,9 @@ index 13b4142..3480e9b 100644
 +	require.Nil(t, response.NetworkMapEnvelope.GetFull().PeerConfig.Amnezia)
 +}
 diff --git a/client/internal/engine.go b/client/internal/engine.go
-index 37a75b4..4fdcc5c 100644
 --- a/client/internal/engine.go
 +++ b/client/internal/engine.go
-@@ -4,6 +4,7 @@ import (
- 	"context"
- 	"errors"
- 	"fmt"
-+	gproto "google.golang.org/protobuf/proto"
- 	"math/rand"
- 	"net"
- 	"net/netip"
-@@ -111,6 +112,7 @@ var ErrResetConnection = fmt.Errorf("reset connection")
+@@ -111,6 +111,7 @@
  var ErrEngineAlreadyStarted = errors.New("engine already started")
  
  type EngineConfig struct {
@@ -122,19 +113,22 @@ index 37a75b4..4fdcc5c 100644
  	WgPort      int
  	WgIfaceName string
  
-@@ -1040,6 +1042,11 @@ func (e *Engine) handleSync(update *mgmProto.SyncResponse) error {
- 	// Envelope sync responses carry PeerConfig at the top level; legacy
- 	// NetworkMap syncs carry it under NetworkMap.PeerConfig.
- 	if pc := update.GetPeerConfig(); pc != nil {
-+		if !gproto.Equal(pc.GetAmnezia(), e.config.Amnezia) {
-+			_ = CtxGetState(e.ctx).Wrap(ErrResetConnection)
-+			e.clientCancel()
-+			return ErrResetConnection
-+		}
- 		e.handleAutoUpdateVersion(pc.GetAutoUpdate())
- 	} else if nm := update.GetNetworkMap(); nm != nil && nm.GetPeerConfig() != nil {
- 		e.handleAutoUpdateVersion(nm.GetPeerConfig().GetAutoUpdate())
-@@ -1423,7 +1430,7 @@ func (e *Engine) updateConfig(conf *mgmProto.PeerConfig) error {
+@@ -1037,12 +1038,8 @@
+ 
+ 	e.ApplySessionDeadline(update.GetSessionExpiresAt())
+ 
+-	// Envelope sync responses carry PeerConfig at the top level; legacy
+-	// NetworkMap syncs carry it under NetworkMap.PeerConfig.
+-	if pc := update.GetPeerConfig(); pc != nil {
+-		e.handleAutoUpdateVersion(pc.GetAutoUpdate())
+-	} else if nm := update.GetNetworkMap(); nm != nil && nm.GetPeerConfig() != nil {
+-		e.handleAutoUpdateVersion(nm.GetPeerConfig().GetAutoUpdate())
++	if err := e.handleSyncPeerConfig(update); err != nil {
++		return err
+ 	}
+ 
+ 	done := e.phase("netbird_config")
+@@ -1423,7 +1420,7 @@
  	state.IP = e.wgInterface.Address().String()
  	state.IPv6 = e.wgInterface.Address().IPv6String()
  	state.PubKey = e.config.WgPrivateKey.PublicKey().String()
@@ -143,7 +137,7 @@ index 37a75b4..4fdcc5c 100644
  	state.FQDN = conf.GetFqdn()
  	state.WgPort = e.config.WgPort
  
-@@ -2262,9 +2269,13 @@ func (e *Engine) close() {
+@@ -2262,9 +2259,13 @@
  }
  
  func (e *Engine) newWgIface() (*iface.WGIface, error) {

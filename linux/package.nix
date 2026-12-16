@@ -10,7 +10,7 @@ pkgs.buildGo126Module (finalAttrs: {
   tags = [ "netgo" "osusergo" ];
   ldflags = [ "-s" "-w" "-X github.com/netbirdio/netbird/version.version=${finalAttrs.version}" ];
   postCheck = ''
-    go test ./client/internal/lazyconn/activity ./client/internal/peer -run '^TestAmneziaLazy'
+    go test ./client/internal ./client/internal/lazyconn/activity ./client/internal/peer -run '^TestAmnezia(Lazy|Sync)'
   '';
   postInstall = ''mv "$out/bin/client" "$out/bin/netbird"'';
   meta = {
