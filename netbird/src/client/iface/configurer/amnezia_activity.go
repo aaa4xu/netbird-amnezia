@@ -42,19 +42,6 @@ func (c *AmneziaActivityConfigurer) UpdatePeer(key string, ips []netip.Prefix, k
 	return nil
 }
 
-// RemoveEndpointAddress resets the session while retaining its preshared key.
-func (c *AmneziaActivityConfigurer) RemoveEndpointAddress(key string) error {
-	k, err := wgtypes.ParseKey(key)
-	if err != nil {
-		return err
-	}
-	peer, err := c.getPeer(k)
-	if err != nil {
-		return err
-	}
-	return c.clearPeerEndpoint(k, &peer.PresharedKey)
-}
-
 // RemovePeer removes the peer and its recorded activity.
 func (c *AmneziaActivityConfigurer) RemovePeer(key string) error {
 	if err := c.KernelConfigurer.RemovePeer(key); err != nil {

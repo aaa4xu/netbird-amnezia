@@ -21,6 +21,9 @@ jobs:
         with:
           persist-credentials: false
 
+      - name: Test the dependency updater offline
+        run: python3 -B ci/test_update.py
+
       - uses: ./.github/actions/android-nix-cache
         with:
           task: build

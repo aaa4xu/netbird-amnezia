@@ -5,7 +5,7 @@ let
     system = "x86_64-linux";
     modules = [
       project.nixosModules.default
-      ({ lib, modulesPath, ... }: {
+      ({ lib, pkgs, modulesPath, ... }: {
         imports = [
           (modulesPath + "/profiles/minimal.nix")
           (modulesPath + "/virtualisation/qemu-vm.nix")
@@ -14,10 +14,17 @@ let
         system.stateVersion = "26.05";
         services.netbird-awg.client = { enable = true; useKernelModule = true; };
         services.netbird.clients.default.autoStart = false;
+        services.netbird.clients.default.environment.NB_LAZY_CONN = "true";
 
         services.openssh.enable = true;
         services.openssh.settings.PasswordAuthentication = false;
-        boot.kernelModules = [ "qemu_fw_cfg" ];
+        boot.kernelModules = [ "qemu_fw_cfg" "dummy" "tun" ];
+        environment.systemPackages = [
+          (import ../../linux/iface-tests.nix {
+            inherit pkgs;
+            inherit (project.packages.x86_64-linux) netbird-src;
+          })
+        ];
         services.openssh.authorizedKeysFiles = [
           "/sys/firmware/qemu_fw_cfg/by_name/opt/netbird-e2e-key/raw"
         ];

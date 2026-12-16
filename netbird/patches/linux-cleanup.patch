@@ -1,0 +1,35 @@
+diff --git a/client/iface/iface.go b/client/iface/iface.go
+--- a/client/iface/iface.go
++++ b/client/iface/iface.go
+@@ -70,6 +70,7 @@
+ 	tun           WGTunDevice
+ 	userspaceBind bool
+ 	tunOwnedByOS  bool // the OS keeps the interface after the tun is closed
++	backendOwnsCleanup bool // never delete a link by name after the backend closed
+ 	mu            sync.Mutex
+ 
+ 	configurer     device.WGConfigurer
+@@ -226,7 +227,7 @@
+ 
+ 	// The OS owns this interface (iOS utun) and the next start reuses it, so do not wait
+ 	// for its removal or destroy it.
+-	if nbnetstack.IsEnabled() || w.tunOwnedByOS {
++	if w.backendOwnsCleanup || nbnetstack.IsEnabled() || w.tunOwnedByOS {
+ 		return errors.FormatErrorOrNil(result)
+ 	}
+ 
+diff --git a/client/iface/iface_new_linux.go b/client/iface/iface_new_linux.go
+--- a/client/iface/iface_new_linux.go
++++ b/client/iface/iface_new_linux.go
+@@ -27,7 +27,10 @@
+ 		tun = device.NewAmneziaDevice(base, settings)
+ 	}
+ 	return &WGIface{
+-		tun:            tun,
++		// Both AWG backends release only the TUN fd or link index they acquired.
++		// Start also calls Close when Create failed on an unrelated interface.
++		backendOwnsCleanup: true,
++		tun:                tun,
+ 		wgProxyFactory: wgproxy.NewKernelFactory(opts.WGPort, opts.MTU),
+ 	}, nil
+ }

@@ -1,4 +1,4 @@
-{ pkgs, module }:
+{ pkgs, module, netbird-src }:
 let
   peer = {
     imports = [ module ];
@@ -10,6 +10,8 @@ in pkgs.testers.runNixOSTest {
   nodes = {
     kernel = {
       imports = [ peer ];
+      boot.kernelModules = [ "dummy" "tun" ];
+      environment.systemPackages = [ (import ./iface-tests.nix { inherit pkgs netbird-src; }) ];
       services.netbird-awg.client.useKernelModule = true;
     };
     userspace = peer;
@@ -40,6 +42,8 @@ in pkgs.testers.runNixOSTest {
     import shlex
 
     start_all()
+    kernel.wait_for_unit("netbird.service")
+    kernel.succeed("awg-iface-tests -test.v -test.run ^TestAmneziaVM -test.timeout=30s")
     url = "http://control:8080"
     control.wait_until_succeeds(f"curl -fsS {url}/oauth2/.well-known/openid-configuration", timeout=60)
 

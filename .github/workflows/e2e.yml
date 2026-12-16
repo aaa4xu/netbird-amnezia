@@ -15,6 +15,9 @@ jobs:
         with:
           persist-credentials: false
 
+      - name: Test Android enrollment dialog handling
+        run: python3 -B -m unittest discover -s ci/e2e
+
       - name: Build the E2E image with the server, Linux userspace peer and kernel VM
         env:
           NIX_CONFIG: |
@@ -46,4 +49,15 @@ jobs:
           api-level: 35
           arch: x86_64
           profile: pixel_4
-          script: bash ci/e2e/run.sh apk/test.apk
+          script: E2E_DIAGNOSTICS="$RUNNER_TEMP/android-e2e" bash ci/e2e/run.sh apk/test.apk
+
+      - uses: actions/upload-artifact@v4
+        if: failure()
+        with:
+          name: android-e2e-diagnostics
+          path: |
+            ${{ runner.temp }}/android-e2e/*.log
+            ${{ runner.temp }}/android-e2e/*.png
+          if-no-files-found: ignore
+          retention-days: 3
+          overwrite: true

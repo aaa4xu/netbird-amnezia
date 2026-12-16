@@ -55,6 +55,11 @@ func (t *AmneziaKernelDevice) Create() (_ WGConfigurer, err error) {
 	if err := netlink.LinkAdd(link); err != nil {
 		return nil, fmt.Errorf("create %s: load the AmneziaWG 3.1 kernel module: %w", t.name, err)
 	}
+	// LinkDel resolves an unset index by name. Never let a later Close
+	// accidentally target a replacement interface with the same name.
+	if link.Attrs().Index == 0 {
+		return nil, fmt.Errorf("missing index for new AmneziaWG interface %s", t.name)
+	}
 	t.link = &wgLink{attrs: link.Attrs()}
 	defer func() {
 		if err != nil {

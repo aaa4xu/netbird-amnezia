@@ -1,10 +1,31 @@
 # Android CI
 
 The hourly updater follows only the default branch of `netbirdio/netbird`.
-It keeps one PR, `bot/update-netbird`, with the new lock and, if necessary,
-the Go dependency hash. A failed patch or build stays visible on the PR.
-Dispatch **Update NetBird** manually to retry the same upstream revision.
-AmneziaWG, the Android application and nixpkgs remain pinned independently.
+It maintains one PR on `bot/update-netbird`. AmneziaWG, the Android application
+and nixpkgs remain pinned independently.
+
+1. The read-only job updates the NetBird lock and rejects changes outside that
+   input's revision, timestamp and content hash. Scheduled runs skip a candidate
+   already prepared on the current main. Manual dispatch repeats preparation.
+2. In an isolated copy, `ci/update-go-hash.sh` builds `netbird-server-src`,
+   which first applies the client patches and regenerates the protobuf bindings.
+   Only then does it refresh `netbird/vendor-hash.nix` and
+   `android/go-deps-hash.nix`. A hash is accepted only from a mismatch for
+   the exact requested derivation. The client, server and Android dependency
+   builds must all pass with the resulting pair of hashes.
+3. After the AAR build, the privileged job rechecks the base commit and
+   validates the three candidate files before creating or updating the PR.
+   Failures in preparation leave the existing PR untouched. Inspect the failed
+   **Update NetBird** run for patch rejects or dependency errors. For a patch
+   conflict, adapt the patch on main and rerun preparation. Do not relax fuzz.
+4. After Android CI passes, the merge job reads the tested commit from Git
+   without executing its files. It requires a single commit on current main,
+   validates its contents again and requests a squash merge of that SHA only.
+   A stale base or changed PR head requires fresh checks.
+
+Run `python3 -B ci/test_update.py` for offline regression tests. On x86_64
+Linux, run `bash ci/update-go-hash.sh` after changing the lock to verify a
+candidate locally. Use a disposable checkout if testing an upstream revision.
 
 The updater prebuilds the Go proxy, release Maven repository and AAR for the
 candidate lock on `main` and saves those three Nix outputs in GitHub Actions
@@ -18,7 +39,7 @@ paths and builds the missing ones. The final APK is built for each run number.
   **Pull requests: read/write**. In the **netbird-updater** Actions environment,
   set variable `CI_APP_ID` and secret `CI_APP_PRIVATE_KEY`. The app token makes
   the bot's PR and merge trigger the normal PR and push workflows.
-- Enable squash merging and auto-merge. Protect `main`: require a PR, the
+- Enable squash merging. Protect `main`: require a PR, the
   **build**, **android-tests** and **e2e / server-linux-android** checks,
   and an up-to-date branch. Do not require human approval for the bot's updates or give it a bypass.
 - In the **android-prerelease** environment, set variable `ANDROID_KEY_ALIAS`
@@ -29,7 +50,7 @@ paths and builds the missing ones. The final APK is built for each run number.
 Android CI builds the unsigned release APK once. After the build, the Android
 Go tests and the reusable [cross-platform E2E workflow](../.github/workflows/e2e.yml)
 run in parallel on separate emulators. E2E downloads the unsigned APK from
-the same run. The updater only enables auto-merge after the whole run succeeds.
+the same run. The updater requests a merge only after the whole run succeeds.
 On a push to `main`, the prerelease job requires both tests before it signs the
 APK and publishes it with its SHA-256 checksum as a GitHub prerelease.
 The tag and version name are `android-<versionCode>`, with `versionCode` equal
@@ -46,7 +67,12 @@ containers. A third container boots a NixOS VM with the flake's kernel client
 and matching AmneziaWG module; the host only needs KVM. SSH with a per-run
 key drives commands in the guest.
 
-Before testing traffic, the script requires three distinct online VPN addresses
+Before enrolling Android, the VM checks that both Linux backends preserve a
+foreign wt0 and a rotated peer PSK. Both Linux daemons force Lazy Connection.
+The test requires idle peers, a single successful first ping and replay of the
+AWG handshake burst (4–8 junk datagrams followed by the initiation).
+
+For the three-way traffic test, the script requires three distinct online VPN addresses
 in Management, checks the userspace socket and the kernel link type, and
 matches the remaining address to the Android VPN interface. Every peer then
 pings each of the other two **from its own VPN interface**. All six directions

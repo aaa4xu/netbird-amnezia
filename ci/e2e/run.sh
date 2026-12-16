@@ -18,9 +18,21 @@ server=$network-server
 linux=$network-linux
 kernel=$network-kernel
 installed=false
+if [[ -n ${E2E_DIAGNOSTICS:-} ]]; then mkdir -p "$E2E_DIAGNOSTICS"; fi
+android_diagnostics() {
+  local dir=${E2E_DIAGNOSTICS:-$work}
+  timeout 10 adb logcat -d -b events -s am_anr am_crash > "$dir/events.log" || true
+  timeout 10 adb shell dumpsys activity lastanr > "$dir/last-anr.log" || true
+  timeout 10 adb shell dumpsys activity exit-info "$app" > "$dir/exit-info.log" || true
+  if [[ -n ${E2E_DIAGNOSTICS:-} && ! -e $dir/credentials-entered ]]; then
+    timeout 10 adb exec-out screencap -p > "$dir/screen.png" || true
+  fi
+  tail -n 10 "$dir/events.log" >&2 || true
+}
 cleanup() {
   result=$?
   if (( result != 0 )); then
+    if $installed; then android_diagnostics; fi
     "$engine" logs --tail 40 "$server" >&2 || true
     "$engine" logs --tail 40 "$linux" >&2 || true
     "$engine" logs --tail 80 "$kernel" >&2 || true
@@ -71,7 +83,7 @@ SETUP_KEY=$(api "${auth[@]}" -H 'Content-Type: application/json' --data \
   '{"name":"e2e","type":"reusable","expires_in":86400,"usage_limit":3,"auto_groups":[]}' \
   "$url/api/setup-keys" | jq -er .key)
 
-"$engine" run -d --name "$linux" --hostname linux-e2e -e USER=root --network "$network" \
+"$engine" run -d --name "$linux" --hostname linux-e2e -e USER=root -e NB_LAZY_CONN=true --network "$network" \
   --device /dev/net/tun --cap-add NET_ADMIN --cap-add NET_RAW \
   netbird-e2e:test netbird service run --log-file console >/dev/null
 userspace_peer() { "$engine" exec "$linux" "$@"; }
@@ -90,9 +102,23 @@ kernel_peer() {
     "root@$guest_ip" "$@"
 }
 retry kernel_peer systemctl is-active --quiet netbird.service
+kernel_peer awg-iface-tests -test.v -test.run '^TestAmneziaVM' -test.timeout=30s
 kernel_peer timeout 90 netbird up --disable-dns --setup-key "$SETUP_KEY" --management-url "$url"
 
-adb install -g "$apk"
+# Trigger the very first Linux connection before Android can wake either peer.
+# One successful ping plus the burst log rules out a pass via handshake retries alone.
+lazy_idle() {
+  "$1" netbird status --json | jq -e '
+    .lazyConnectionEnabled and .peers.total == 1 and .peers.connected == 0' >/dev/null
+}
+retry lazy_idle userspace_peer
+retry lazy_idle kernel_peer
+kernel_ip=$(kernel_peer netbird status -4 | tr -d '\r\n')
+userspace_peer ping -I wt0 -c 1 -W 12 "$kernel_ip"
+"$engine" logs "$linux" 2>&1 | grep -E 'reinjected lazy handshake \([5-9] datagrams\)' >/dev/null
+
+# Wait for the full APK to be available before the cold start under KVM load.
+adb install --no-incremental -g "$apk"
 installed=true
 adb shell appops set "$app" ACTIVATE_VPN allow
 adb shell input keyevent KEYCODE_WAKEUP
@@ -118,7 +144,6 @@ kernel_peer ip -j -d link show dev wt0 | jq -e '.[0].linkinfo.info_kind == "amne
 kernel_peer netbird status --json | jq -e '.usesKernelInterface == true' >/dev/null
 
 linux_ip=$(userspace_peer netbird status -4 | tr -d '\r\n')
-kernel_ip=$(kernel_peer netbird status -4 | tr -d '\r\n')
 android_ip=$(jq -er --arg linux "$linux_ip" --arg kernel "$kernel_ip" '
   if $linux != $kernel and any(.[]; .ip == $linux) and any(.[]; .ip == $kernel)
   then .[] | select(.ip != $linux and .ip != $kernel) | .ip else empty end' "$work/peers.json")
