@@ -10,6 +10,7 @@ import (
 	"github.com/amnezia-vpn/amneziawg-go/v3/conn"
 	awg "github.com/amnezia-vpn/amneziawg-go/v3/device"
 	"github.com/amnezia-vpn/amneziawg-go/v3/tun"
+	"github.com/vishvananda/netlink"
 
 	"github.com/netbirdio/netbird/client/iface/configurer"
 )
@@ -32,6 +33,14 @@ func NewAmneziaDevice(base *TunKernelDevice, settings string) *AmneziaDevice {
 func (t *AmneziaDevice) Create() (_ WGConfigurer, err error) {
 	if t.engine != nil {
 		return nil, errors.New("AmneziaWG device already created")
+	}
+	// TUNSETIFF can attach to an existing persistent TUN. Refuse to
+	// reconfigure a device that was not created by this instance.
+	var missing netlink.LinkNotFoundError
+	if _, err := netlink.LinkByName(t.name); err == nil {
+		return nil, fmt.Errorf("interface %s already exists", t.name)
+	} else if !errors.As(err, &missing) {
+		return nil, err
 	}
 	iface, err := tun.CreateTUN(t.name, int(t.mtu))
 	if err != nil {

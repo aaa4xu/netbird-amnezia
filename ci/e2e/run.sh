@@ -90,6 +90,7 @@ kernel_peer() {
     "root@$guest_ip" "$@"
 }
 retry kernel_peer systemctl is-active --quiet netbird.service
+kernel_peer awg-iface-tests -test.v -test.run '^TestAmneziaVM' -test.timeout=30s
 kernel_peer timeout 90 netbird up --disable-dns --setup-key "$SETUP_KEY" --management-url "$url"
 
 adb install -g "$apk"
