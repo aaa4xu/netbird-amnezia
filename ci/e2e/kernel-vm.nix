@@ -14,6 +14,7 @@ let
         system.stateVersion = "26.05";
         services.netbird-awg.client = { enable = true; useKernelModule = true; };
         services.netbird.clients.default.autoStart = false;
+        services.netbird.clients.default.environment.NB_LAZY_CONN = "true";
 
         services.openssh.enable = true;
         services.openssh.settings.PasswordAuthentication = false;

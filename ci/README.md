@@ -46,7 +46,12 @@ containers. A third container boots a NixOS VM with the flake's kernel client
 and matching AmneziaWG module; the host only needs KVM. SSH with a per-run
 key drives commands in the guest.
 
-Before testing traffic, the script requires three distinct online VPN addresses
+Before enrolling Android, the VM checks that both Linux backends preserve a
+foreign wt0 and a rotated peer PSK. Both Linux daemons force Lazy Connection.
+The test requires idle peers, a single successful first ping and replay of the
+AWG handshake burst (4–8 junk datagrams followed by the initiation).
+
+For the three-way traffic test, the script requires three distinct online VPN addresses
 in Management, checks the userspace socket and the kernel link type, and
 matches the remaining address to the Android VPN interface. Every peer then
 pings each of the other two **from its own VPN interface**. All six directions

@@ -1,0 +1,353 @@
+diff --git a/client/iface/iface.go b/client/iface/iface.go
+--- a/client/iface/iface.go
++++ b/client/iface/iface.go
+@@ -70,12 +70,18 @@
+ 	tun           WGTunDevice
+ 	userspaceBind bool
+ 	tunOwnedByOS  bool // the OS keeps the interface after the tun is closed
++	lazyHandshakePackets int
+ 	backendOwnsCleanup bool // never delete a link by name after the backend closed
+ 	mu            sync.Mutex
+ 
+ 	configurer     device.WGConfigurer
+ 	filter         device.PacketFilter
+ 	wgProxyFactory wgProxyFactory
++}
++
++// LazyHandshakePackets includes the configured AWG junk datagrams and the initiation.
++func (w *WGIface) LazyHandshakePackets() int {
++	return max(1, w.lazyHandshakePackets)
+ }
+ 
+ func (w *WGIface) GetProxy() wgproxy.Proxy {
+diff --git a/client/iface/iface_new_linux.go b/client/iface/iface_new_linux.go
+--- a/client/iface/iface_new_linux.go
++++ b/client/iface/iface_new_linux.go
+@@ -29,8 +29,9 @@
+ 	return &WGIface{
+ 		// Both AWG backends release only the TUN fd or link index they acquired.
+ 		// Start also calls Close when Create failed on an unrelated interface.
+-		backendOwnsCleanup: true,
+-		tun:                tun,
+-		wgProxyFactory: wgproxy.NewKernelFactory(opts.WGPort, opts.MTU),
++		backendOwnsCleanup:   true,
++		lazyHandshakePackets: 1 + int(opts.Amnezia.GetJunkCount()),
++		tun:                  tun,
++		wgProxyFactory:       wgproxy.NewKernelFactory(opts.WGPort, opts.MTU),
+ 	}, nil
+ }
+diff --git a/client/internal/lazyconn/activity/listener_udp.go b/client/internal/lazyconn/activity/listener_udp.go
+--- a/client/internal/lazyconn/activity/listener_udp.go
++++ b/client/internal/lazyconn/activity/listener_udp.go
+@@ -1,11 +1,14 @@
+ package activity
+ 
+ import (
++	"errors"
+ 	"fmt"
+ 	"net"
++	"os"
+ 	"slices"
+ 	"sync"
+ 	"sync/atomic"
++	"time"
+ 
+ 	log "github.com/sirupsen/logrus"
+ 
+@@ -23,7 +26,7 @@
+ 
+ 	isClosed atomic.Bool
+ 
+-	capturedPacket []byte
++	capturedPackets [][]byte
+ }
+ 
+ // NewUDPListener creates a listener that detects activity via UDP socket reads.
+@@ -50,29 +53,31 @@
+ }
+ 
+ // ReadPackets blocks reading from the UDP socket until activity is detected or the listener is closed.
+-// The first packet that triggers activity is captured so it can be reinjected through the real
+-// transport once it is established. Without this, kernel WireGuard's handshake initiation would be
+-// dropped and WG would only retry after REKEY_TIMEOUT.
++// AWG sends junk datagrams before its initiation. Keep the datagram boundaries
++// and order, with a single bounded deadline in case the burst is incomplete.
+ func (d *UDPListener) ReadPackets() {
+-	for {
+-		buf := make([]byte, int(d.wgIface.MTU())+bufsize.WGBufferOverhead)
++	want := 1
++	if p, ok := d.wgIface.(interface{ LazyHandshakePackets() int }); ok {
++		want = p.LazyHandshakePackets()
++	}
++	buf := make([]byte, int(d.wgIface.MTU())+bufsize.WGBufferOverhead)
++	for len(d.capturedPackets) < want {
+ 		n, remoteAddr, err := d.conn.ReadFromUDP(buf)
+ 		if err != nil {
+-			if d.isClosed.Load() {
+-				d.peerCfg.Log.Infof("exit from activity listener")
+-			} else {
+-				d.peerCfg.Log.Errorf("failed to read from activity listener: %s", err)
++			if !d.isClosed.Load() && !errors.Is(err, os.ErrDeadlineExceeded) {
++				d.peerCfg.Log.Errorf("failed to read from activity listener: %v", err)
+ 			}
+ 			break
+ 		}
+-
+-		if n < 1 {
+-			d.peerCfg.Log.Warnf("received %d bytes from %s, too short", n, remoteAddr)
++		if n == 0 || !remoteAddr.IP.IsLoopback() {
+ 			continue
+ 		}
+-		d.capturedPacket = slices.Clone(buf[:n])
+-		d.peerCfg.Log.Infof("activity detected, captured %d bytes for reinjection", n)
+-		break
++		d.capturedPackets = append(d.capturedPackets, slices.Clone(buf[:n]))
++		if len(d.capturedPackets) == 1 && want > 1 {
++			if err := d.conn.SetReadDeadline(time.Now().Add(100 * time.Millisecond)); err != nil {
++				break
++			}
++		}
+ 	}
+ 
+ 	// Leave the peer in place. ConfigureWGEndpoint will UpdatePeer with the real endpoint;
+@@ -82,10 +87,10 @@
+ 	d.done.Unlock()
+ }
+ 
+-// CapturedPacket returns the first packet that triggered activity, or nil if none was captured.
++// CapturedPackets returns the initial datagrams in receive order.
+ // Safe to call after ReadPackets returns.
+-func (d *UDPListener) CapturedPacket() []byte {
+-	return d.capturedPacket
++func (d *UDPListener) CapturedPackets() [][]byte {
++	return d.capturedPackets
+ }
+ 
+ // Close stops the listener and cleans up resources.
+diff --git a/client/internal/lazyconn/activity/listener_bind.go b/client/internal/lazyconn/activity/listener_bind.go
+--- a/client/internal/lazyconn/activity/listener_bind.go
++++ b/client/internal/lazyconn/activity/listener_bind.go
+@@ -124,8 +124,8 @@
+ 	d.done.Done()
+ }
+ 
+-// CapturedPacket is unused in userspace bind mode: first-packet reinjection is kernel-only.
+-func (d *BindListener) CapturedPacket() []byte {
++// CapturedPackets is unused in userspace bind mode: first-packet reinjection is kernel-only.
++func (d *BindListener) CapturedPackets() [][]byte {
+ 	return nil
+ }
+ 
+diff --git a/client/internal/lazyconn/activity/manager.go b/client/internal/lazyconn/activity/manager.go
+--- a/client/internal/lazyconn/activity/manager.go
++++ b/client/internal/lazyconn/activity/manager.go
+@@ -19,14 +19,14 @@
+ type listener interface {
+ 	ReadPackets()
+ 	Close()
+-	CapturedPacket() []byte
++	CapturedPackets() [][]byte
+ }
+ 
+-// Event reports activity on a managed peer. FirstPacket is the bytes that triggered activation,
++// Event reports activity on a managed peer. FirstPackets holds the datagrams
+ // captured for reinjection through the real transport.
+ type Event struct {
+-	PeerConnID  peerid.ConnID
+-	FirstPacket []byte
++	PeerConnID   peerid.ConnID
++	FirstPackets [][]byte
+ }
+ 
+ type WgInterface interface {
+@@ -124,7 +124,7 @@
+ 	delete(m.peers, peerConnID)
+ 	m.mu.Unlock()
+ 
+-	m.notify(Event{PeerConnID: peerConnID, FirstPacket: l.CapturedPacket()})
++	m.notify(Event{PeerConnID: peerConnID, FirstPackets: l.CapturedPackets()})
+ }
+ 
+ func (m *Manager) notify(ev Event) {
+diff --git a/client/internal/lazyconn/activity/manager_test.go b/client/internal/lazyconn/activity/manager_test.go
+--- a/client/internal/lazyconn/activity/manager_test.go
++++ b/client/internal/lazyconn/activity/manager_test.go
+@@ -91,8 +91,8 @@
+ 		if ev.PeerConnID != peerCfg1.PeerConnID {
+ 			t.Fatalf("unexpected peerConnID: %v", ev.PeerConnID)
+ 		}
+-		if !bytes.Equal(ev.FirstPacket, []byte{0x01, 0x02, 0x03, 0x04, 0x05}) {
+-			t.Fatalf("unexpected first packet: %v", ev.FirstPacket)
++		if len(ev.FirstPackets) != 1 || !bytes.Equal(ev.FirstPackets[0], []byte{0x01, 0x02, 0x03, 0x04, 0x05}) {
++			t.Fatalf("unexpected first packet: %v", ev.FirstPackets)
+ 		}
+ 	case <-time.After(1 * time.Second):
+ 		t.Fatal("timed out waiting for activity")
+diff --git a/client/internal/lazyconn/activity/listener_bind_test.go b/client/internal/lazyconn/activity/listener_bind_test.go
+--- a/client/internal/lazyconn/activity/listener_bind_test.go
++++ b/client/internal/lazyconn/activity/listener_bind_test.go
+@@ -209,7 +209,7 @@
+ 	select {
+ 	case ev := <-mgr.OnActivityChan:
+ 		assert.Equal(t, cfg.PeerConnID, ev.PeerConnID, "Received peer connection ID should match")
+-		assert.Nil(t, ev.FirstPacket, "Bind mode does not capture packets: reinjection is kernel-only")
++		assert.Nil(t, ev.FirstPackets, "Bind mode does not capture packets: reinjection is kernel-only")
+ 	case <-time.After(2 * time.Second):
+ 		t.Fatal("timeout waiting for activity notification")
+ 	}
+diff --git a/client/internal/lazyconn/manager/manager.go b/client/internal/lazyconn/manager/manager.go
+--- a/client/internal/lazyconn/manager/manager.go
++++ b/client/internal/lazyconn/manager/manager.go
+@@ -570,7 +570,7 @@
+ 
+ 	m.activateHAGroupPeers(mp.peerCfg)
+ 
+-	m.peerStore.PeerConnOpenWithFirstPacket(m.engineCtx, mp.peerCfg.PublicKey, ev.FirstPacket)
++	m.peerStore.PeerConnOpenWithFirstPackets(m.engineCtx, mp.peerCfg.PublicKey, ev.FirstPackets)
+ }
+ 
+ func (m *Manager) onPeerInactivityTimedOut(peerIDs map[string]struct{}) {
+diff --git a/client/internal/peerstore/store.go b/client/internal/peerstore/store.go
+--- a/client/internal/peerstore/store.go
++++ b/client/internal/peerstore/store.go
+@@ -93,9 +93,9 @@
+ 	}
+ }
+ 
+-// PeerConnOpenWithFirstPacket opens the peer connection and stashes a first packet to be
++// PeerConnOpenWithFirstPackets opens the peer connection and stashes the initial datagrams to be
+ // reinjected once the real transport is established.
+-func (s *Store) PeerConnOpenWithFirstPacket(ctx context.Context, pubKey string, firstPacket []byte) {
++func (s *Store) PeerConnOpenWithFirstPackets(ctx context.Context, pubKey string, firstPackets [][]byte) {
+ 	s.peerConnsMu.RLock()
+ 	defer s.peerConnsMu.RUnlock()
+ 
+@@ -103,7 +103,7 @@
+ 	if !ok {
+ 		return
+ 	}
+-	if err := p.OpenWithFirstPacket(ctx, firstPacket); err != nil {
++	if err := p.OpenWithFirstPackets(ctx, firstPackets); err != nil {
+ 		p.Log.Errorf("failed to open peer connection: %v", err)
+ 	}
+ }
+diff --git a/client/internal/peer/conn.go b/client/internal/peer/conn.go
+--- a/client/internal/peer/conn.go
++++ b/client/internal/peer/conn.go
+@@ -155,9 +155,9 @@
+ 	metricsRecorder MetricsRecorder
+ 	metricsStages   *MetricsStages
+ 
+-	// pendingFirstPacket is the lazyconn-captured handshake init, replayed once the real
++	// pendingFirstPackets is the lazyconn-captured handshake init, replayed once the real
+ 	// transport is up.
+-	pendingFirstPacket []byte
++	pendingFirstPackets [][]byte
+ 
+ 	// iceActiveGen counts the times ICE became the active path, so an underlay
+ 	// mark can tell the lost P2P path from one negotiated after the change.
+@@ -175,33 +175,31 @@
+ 	until     time.Time
+ }
+ 
+-// injectPendingFirstPacket replays the captured handshake through the proxy if present, else
+-// directly through the ICE conn. The packet is cleared only after a successful write, so a failed
+-// or transport-less attempt leaves it available for a later reinjection. Caller must hold conn.mu.
+-func (conn *Conn) injectPendingFirstPacket(proxy wgproxy.Proxy, directConn net.Conn) {
+-	pkt := conn.pendingFirstPacket
+-	if len(pkt) == 0 {
+-		return
+-	}
+-
+-	switch {
+-	case proxy != nil:
+-		if err := proxy.InjectPacket(pkt); err != nil {
+-			conn.Log.Debugf("failed to reinject captured first packet via proxy: %v", err)
++// injectPendingFirstPackets retains only unsent datagrams on a partial failure.
++// Caller must hold conn.mu.
++func (conn *Conn) injectPendingFirstPackets(proxy wgproxy.Proxy, directConn net.Conn) {
++	count := len(conn.pendingFirstPackets)
++	for len(conn.pendingFirstPackets) > 0 {
++		pkt := conn.pendingFirstPackets[0]
++		var err error
++		switch {
++		case proxy != nil:
++			err = proxy.InjectPacket(pkt)
++		case directConn != nil:
++			_, err = directConn.Write(pkt)
++		default:
+ 			return
+ 		}
+-	case directConn != nil:
+-		if _, err := directConn.Write(pkt); err != nil {
+-			conn.Log.Debugf("failed to reinject captured first packet via direct conn: %v", err)
++		if err != nil {
++			conn.Log.Debugf("failed to reinject lazy handshake: %v", err)
+ 			return
+ 		}
+-	default:
+-		conn.Log.Debugf("no transport available to reinject captured first packet")
+-		return
+-	}
+-
+-	conn.pendingFirstPacket = nil
+-	conn.Log.Debugf("reinjected captured first packet (%d bytes)", len(pkt))
++		conn.pendingFirstPackets = conn.pendingFirstPackets[1:]
++	}
++	conn.pendingFirstPackets = nil
++	if count > 0 {
++		conn.Log.Infof("reinjected lazy handshake (%d datagrams)", count)
++	}
+ }
+ 
+ // NewConn creates a new not opened Conn to the remote peer.
+@@ -240,13 +238,13 @@
+ 	return conn.open(engineCtx, nil)
+ }
+ 
+-// OpenWithFirstPacket opens the connection like Open and stashes firstPacket to be replayed once
+-// the real transport is established. The packet is retained only on a successful open.
+-func (conn *Conn) OpenWithFirstPacket(engineCtx context.Context, firstPacket []byte) error {
+-	return conn.open(engineCtx, firstPacket)
+-}
+-
+-func (conn *Conn) open(engineCtx context.Context, firstPacket []byte) error {
++// OpenWithFirstPackets opens the connection like Open and stashes firstPackets to be replayed once
++// the real transport is established. The burst is retained only on a successful open.
++func (conn *Conn) OpenWithFirstPackets(engineCtx context.Context, firstPackets [][]byte) error {
++	return conn.open(engineCtx, firstPackets)
++}
++
++func (conn *Conn) open(engineCtx context.Context, firstPackets [][]byte) error {
+ 	conn.mu.Lock()
+ 	defer conn.mu.Unlock()
+ 
+@@ -301,9 +299,7 @@
+ 		defer conn.wg.Done()
+ 		conn.guard.Start(conn.ctx, conn.onGuardEvent)
+ 	}()
+-	if len(firstPacket) > 0 {
+-		conn.pendingFirstPacket = slices.Clone(firstPacket)
+-	}
++	conn.pendingFirstPackets = slices.Clone(firstPackets)
+ 	conn.opened = true
+ 	return nil
+ }
+@@ -498,7 +494,7 @@
+ 		conn.wgProxyRelay.RedirectAs(ep)
+ 	}
+ 
+-	conn.injectPendingFirstPacket(wgProxy, iceConnInfo.RemoteConn)
++	conn.injectPendingFirstPackets(wgProxy, iceConnInfo.RemoteConn)
+ 
+ 	conn.currentConnPriority = priority
+ 	conn.iceActiveGen++
+@@ -628,7 +624,7 @@
+ 
+ 	wgConfigWorkaround()
+ 
+-	conn.injectPendingFirstPacket(wgProxy, nil)
++	conn.injectPendingFirstPackets(wgProxy, nil)
+ 
+ 	conn.rosenpassRemoteKey = rci.rosenpassPubKey
+ 	conn.currentConnPriority = conntype.Relay

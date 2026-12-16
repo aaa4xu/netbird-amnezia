@@ -26,6 +26,7 @@ pkgs.applyPatches {
     ./patches/android-tunnel.patch
     ./patches/linux-kernel.patch
     ./patches/linux-cleanup.patch
+    ./patches/lazy-handshake.patch
   ];
   patchFlags = [ "-p1" "--fuzz=0" ];
   nativeBuildInputs = [ pkgs.protobuf protocGenGo ];
