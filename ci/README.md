@@ -27,11 +27,19 @@ Run `python3 -B ci/test_update.py` for offline regression tests. On x86_64
 Linux, run `bash ci/update-go-hash.sh` after changing the lock to verify a
 candidate locally. Use a disposable checkout if testing an upstream revision.
 
+## Nix cache
+
+The [shared setup action](../.github/actions/setup-nix/action.yml) installs
+Nix 2.36.0 directly on the runner for the updater, Android builds and E2E.
+Magic Nix Cache stores individual Nix outputs in GitHub Actions Cache with
+FlakeHub disabled. Docker still loads and runs the E2E image.
+
 The updater prebuilds the Go proxy, release Maven repository and AAR for the
-candidate lock on `main` and saves those three Nix outputs in GitHub Actions
-Cache. Both the PR and the post-merge build can restore that snapshot; PRs do
-not publish to the shared cache. On a partial hit Nix reuses matching store
-paths and builds the missing ones. The final APK is built for each run number.
+candidate lock on `main`. Both the PR and the post-merge build can reuse these
+outputs. Cache entries written by a PR are scoped to that PR. A cache miss
+falls back to a normal Nix build. The release APK includes the run number,
+and the Android Go tests compile separately in `nix develop`. Jobs exchange
+the APK and test binaries through workflow artifacts.
 
 ## One-time GitHub setup
 

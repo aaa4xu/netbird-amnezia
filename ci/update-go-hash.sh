@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Run in the pinned Linux Nix image. The checkout already has the candidate lock.
+# Run on Linux with Nix. The checkout already has the candidate lock.
 set -euo pipefail
 
 checkout=$PWD
