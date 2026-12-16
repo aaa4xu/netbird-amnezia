@@ -21,8 +21,8 @@ jobs:
         with:
           persist-credentials: false
 
-      - name: Test the dependency updater offline
-        run: python3 -B ci/test_update.py
+      - name: Test the manual Go hash refresh offline
+        run: python3 -B ci/test_go_hash.py
 
       - uses: ./.github/actions/setup-nix
 

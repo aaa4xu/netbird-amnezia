@@ -1,58 +1,45 @@
 # Android CI
 
-The hourly updater follows only the default branch of `netbirdio/netbird`.
-It maintains one PR on `bot/update-netbird`. AmneziaWG, the Android application
-and nixpkgs remain pinned independently.
+## Updating NetBird manually
 
-1. The read-only job updates the NetBird lock and rejects changes outside that
-   input's revision, timestamp and content hash. Scheduled runs skip a candidate
-   already prepared on the current main. Manual dispatch repeats preparation.
-2. In an isolated copy, `ci/update-go-hash.sh` builds `netbird-server-src`,
-   which first applies the client patches and regenerates the protobuf bindings.
-   Only then does it refresh `netbird/vendor-hash.nix` and
-   `android/go-deps-hash.nix`. A hash is accepted only from a mismatch for
-   the exact requested derivation. The client, server and Android dependency
-   builds must all pass with the resulting pair of hashes.
-3. After the AAR build, the privileged job rechecks the base commit and
-   validates the three candidate files before creating or updating the PR.
-   Failures in preparation leave the existing PR untouched. Inspect the failed
-   **Update NetBird** run for patch rejects or dependency errors. For a patch
-   conflict, adapt the patch on main and rerun preparation. Do not relax fuzz.
-4. After Android CI passes, the merge job reads the tested commit from Git
-   without executing its files. It requires a single commit on current main,
-   validates its contents again and requests a squash merge of that SHA only.
-   A stale base or changed PR head requires fresh checks.
+The NetBird core revision is pinned in `flake.lock`. To upgrade it, run the
+following from the repository root on x86_64 Linux with Nix.
 
-Run `python3 -B ci/test_update.py` for offline regression tests. On x86_64
-Linux, run `bash ci/update-go-hash.sh` after changing the lock to verify a
-candidate locally. Use a disposable checkout if testing an upstream revision.
+```sh
+nix flake update netbird --flake path:.
+bash ci/update-go-hash.sh
+nix build --no-link --no-update-lock-file path:.#android-aar
+```
+
+The hash script first applies the client and Management patches and regenerates
+the protobuf bindings. If a patch fails, adapt it to the new revision and
+rerun the script with the same lock. Keep `--fuzz=0`. The script only writes
+`netbird/vendor-hash.nix` and `android/go-deps-hash.nix` after verifying the
+dependency builds for the Linux client, server and Android in a temporary copy.
+Run `python3 -B ci/test_go_hash.py` to test the script offline.
+
+Review the lock, patches, tests and hashes together in one PR. The Android
+application, AmneziaWG and nixpkgs are pinned independently.
 
 ## Nix cache
 
 The [shared setup action](../.github/actions/setup-nix/action.yml) installs
-Nix 2.36.0 directly on the runner for the updater, Android builds and E2E image build.
+Nix 2.36.0 directly on the runner for the Android and E2E image builds.
 Magic Nix Cache stores individual Nix outputs in GitHub Actions Cache with
 FlakeHub disabled. Docker still loads and runs the E2E image.
 
-The updater prebuilds the Go proxy, release Maven repository and AAR for the
-candidate lock on `main`. Both the PR and the post-merge build can reuse these
-outputs. Cache entries written by a PR are scoped to that PR. A cache miss
+Cache entries written by a PR are scoped to that PR. A cache miss
 falls back to a normal Nix build. The release APK includes the run number,
 and the Android Go tests compile separately in `nix develop`.
 
 ## One-time GitHub setup
 
-- Install a GitHub App on this repository with **Contents: read/write** and
-  **Pull requests: read/write**. In the **netbird-updater** Actions environment,
-  set variable `CI_APP_ID` and secret `CI_APP_PRIVATE_KEY`. The app token makes
-  the bot's PR and merge trigger the normal PR and push workflows.
-- Enable squash merging. Protect `main` by requiring a PR, the
-  **build**, **android-tests** and **e2e / server-linux-android** checks,
-  and an up-to-date branch. Do not require human approval for the bot's updates or give it a bypass.
+- Protect `main` by requiring a PR, the **build**, **android-tests** and
+  **e2e / server-linux-android** checks, and an up-to-date branch.
 - In the **android-prerelease** environment, set variable `ANDROID_KEY_ALIAS`
   and secrets `ANDROID_KEYSTORE_BASE64`, `ANDROID_STORE_PASSWORD`,
   `ANDROID_KEY_PASSWORD`. Use the same Android signing key across releases.
-  Restrict both environments to the `main` branch.
+  Restrict this environment to the `main` branch.
 
 Android CI starts two builds in parallel. `build` produces the unsigned release
 APK and Go test binaries. `e2e-image` builds the Docker image and uploads the
@@ -63,7 +50,6 @@ signs a test copy of the APK. If either build fails, the required E2E check
 fails before downloading artifacts or starting an emulator. Each test job
 uses its own emulator.
 
-The updater requests a merge only after the whole run succeeds.
 On a push to `main`, the prerelease job requires both tests before it signs the
 APK and publishes it with its SHA-256 checksum as a GitHub prerelease.
 The tag and version name are `android-<versionCode>`, with `versionCode` equal
@@ -81,9 +67,9 @@ and matching AmneziaWG module; the host only needs KVM. SSH with a per-run
 key drives commands in the guest.
 
 Before enrolling Android, the VM checks that both Linux backends preserve a
-foreign wt0 and a rotated peer PSK. Both Linux daemons force Lazy Connection.
-The test requires idle peers, a single successful first ping and replay of the
-AWG handshake burst (4–8 junk datagrams followed by the initiation).
+foreign wt0 and handle both rotated and explicitly replaced peer PSKs.
+Both Linux daemons force Lazy Connection. The test requires idle peers, a single
+successful first ping and replay of the AWG handshake burst (4–8 junk datagrams followed by the initiation).
 
 For the three-way traffic test, the script requires three distinct online VPN addresses
 in Management, checks the userspace socket and the kernel link type, and
