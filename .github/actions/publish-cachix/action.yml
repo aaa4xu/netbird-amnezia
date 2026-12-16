@@ -1,0 +1,44 @@
+name: Publish reusable Nix outputs
+description: Push selected build results to the public netbird-amnezia cache.
+inputs:
+  target:
+    description: Build that produced the outputs (android or e2e).
+    required: true
+  auth-token:
+    description: Cachix write token for netbird-amnezia.
+    required: true
+runs:
+  using: composite
+  steps:
+    - id: select
+      shell: bash
+      env:
+        TARGET: ${{ inputs.target }}
+      run: |
+        set -euo pipefail
+        paths=()
+        case "$TARGET" in
+          android) attrs=(android-aar android-aar.goProxy android-client-release.mavenRepo) ;;
+          e2e)
+            attrs=(netbird netbird-server)
+            paths+=("$(readlink -e "$RUNNER_TEMP/netbird-e2e.tar.gz")")
+            ;;
+          *) echo "Unknown cache target" >&2; exit 1 ;;
+        esac
+
+        # A substituted result may have skipped some of its build inputs.
+        # Evaluate their paths without fetching or rebuilding them for upload.
+        for attr in "${attrs[@]}"; do
+          path=$(nix eval --raw --no-update-lock-file ".#$attr.outPath")
+          if [[ -e "$path" ]]; then paths+=("$path"); fi
+        done
+        echo "paths=${paths[*]}" >> "$GITHUB_OUTPUT"
+
+    # An empty pathsToPush would enable automatic uploads of all build results.
+    - uses: cachix/cachix-action@982fc1dcbd6f7b2fc2fffb14df5755bd482f4a1d # v18.0.0
+      if: steps.select.outputs.paths != '' && inputs.auth-token != ''
+      with:
+        name: netbird-amnezia
+        authToken: ${{ inputs.auth-token }}
+        skipAddingSubstituter: true
+        pathsToPush: ${{ steps.select.outputs.paths }}

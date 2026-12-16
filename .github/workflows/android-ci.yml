@@ -45,6 +45,12 @@ jobs:
           if-no-files-found: error
           overwrite: true
 
+      - uses: ./.github/actions/publish-cachix
+        if: github.event_name == 'push' && github.ref == 'refs/heads/main'
+        with:
+          target: android
+          auth-token: ${{ secrets.CACHIX_AUTH_TOKEN }}
+
   e2e-image:
     timeout-minutes: 50
     runs-on: ubuntu-latest
@@ -71,6 +77,12 @@ jobs:
           if-no-files-found: error
           retention-days: 1
           overwrite: true
+
+      - uses: ./.github/actions/publish-cachix
+        if: github.event_name == 'push' && github.ref == 'refs/heads/main'
+        with:
+          target: e2e
+          auth-token: ${{ secrets.CACHIX_AUTH_TOKEN }}
 
   android-tests:
     timeout-minutes: 50

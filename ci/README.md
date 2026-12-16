@@ -30,15 +30,20 @@ candidate locally. Use a disposable checkout if testing an upstream revision.
 ## Nix cache
 
 The [shared setup action](../.github/actions/setup-nix/action.yml) installs
-Nix 2.36.0 directly on the runner for the updater, Android builds and E2E image build.
-Magic Nix Cache stores individual Nix outputs in GitHub Actions Cache with
-FlakeHub disabled. Docker still loads and runs the E2E image.
+Nix 2.36.0 and adds the public [netbird-amnezia](https://netbird-amnezia.cachix.org)
+Cachix cache with its pinned signing key. All jobs can read signed outputs
+without credentials. A cache miss falls back to a normal Nix build.
 
-The updater prebuilds the Go proxy, release Maven repository and AAR for the
-candidate lock on `main`. Both the PR and the post-merge build can reuse these
-outputs. Cache entries written by a PR are scoped to that PR. A cache miss
-falls back to a normal Nix build. The release APK includes the run number,
-and the Android Go tests compile separately in `nix develop`.
+Only Android CI pushes to `main` publish to Cachix. Set the Actions repository
+secret `CACHIX_AUTH_TOKEN` to a write token scoped to this cache. PRs and
+manual jobs never receive the token. If Cachix rotates its signing key, update
+the public key in the setup action.
+
+The [publish action](../.github/actions/publish-cachix/action.yml) selects
+the Go proxy, release Maven repository, AAR, Linux client, server and E2E image
+when present. Cachix also includes their runtime dependencies. The release
+APK varies with each run number and stays a workflow artifact. E2E still
+uses the artifact from its own run. Signing runs in a separate job.
 
 ## One-time GitHub setup
 

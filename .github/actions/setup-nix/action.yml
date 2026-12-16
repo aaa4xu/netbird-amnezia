@@ -1,5 +1,5 @@
-name: Set up Nix and Magic Nix Cache
-description: Install upstream Nix on the runner and reuse Nix outputs through GitHub Actions Cache.
+name: Set up Nix and Cachix
+description: Install Nix and trust signed outputs from the public netbird-amnezia cache.
 runs:
   using: composite
   steps:
@@ -8,9 +8,6 @@ runs:
         install_url: https://releases.nixos.org/nix/nix-2.36.0/install
         install_sha256: 8388dfd4d3c3a0c2dc79f764d453eafcc244255f47c93c1958f4775af22f0353
         enable_kvm: false
-
-    - uses: DeterminateSystems/magic-nix-cache-action@84c0677f58dcedf3b91f8223ce36a9ea5b3c84b7 # v15
-      with:
-        use-gha-cache: enabled
-        use-flakehub: disabled
-        diagnostic-endpoint: ""
+        extra_nix_config: |
+          extra-substituters = https://netbird-amnezia.cachix.org
+          extra-trusted-public-keys = netbird-amnezia.cachix.org-1:b8fbokxQIreoV7P/Xzr/uDmjj8inXvsPS3HcqGJWXd8=
