@@ -2,7 +2,7 @@ name: Cached Android Nix build
 description: Share the Go proxy, release Maven repository and AAR between Android CI runs.
 inputs:
   task:
-    description: update (refresh Go hash and prebuild dependencies) or build (also build APK and tests)
+    description: update (check patches, refresh both Go hashes and prebuild dependencies) or build (also build APK and tests)
     required: true
 runs:
   using: composite
@@ -33,5 +33,5 @@ runs:
       uses: actions/cache/save@caa296126883cff596d87d8935842f9db880ef25 # v5
       with:
         path: ${{ runner.temp }}/netbird-nix-cache/store
-        # The updater may have changed go-deps-hash.nix since the restore step.
+        # The updater may have changed both Go hashes since the restore step.
         key: android-nix-v1-${{ runner.arch }}-${{ hashFiles('flake.nix', 'flake.lock', 'android/**', 'netbird/**') }}

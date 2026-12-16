@@ -35,11 +35,17 @@
           config.allowUnfree = true;
         };
         netbird-src = import ./netbird { inherit pkgs netbird; };
+        netbird-server-src = pkgs.applyPatches {
+          name = "netbird-server-src-${netbird.shortRev}";
+          src = netbird-src;
+          patches = [ ./netbird/patches/management-awg-profile.patch ];
+          patchFlags = [ "-p1" "--fuzz=0" ];
+        };
       in
-      { inherit netbird-src; }
+      { inherit netbird-src netbird-server-src; }
       // nixpkgs.lib.optionalAttrs pkgs.stdenv.hostPlatform.isLinux {
         netbird = import ./linux/package.nix { inherit pkgs netbird-src; };
-        netbird-server = import ./server/package.nix { inherit pkgs netbird-src; };
+        netbird-server = import ./server/package.nix { inherit pkgs netbird-server-src; };
       }
       // nixpkgs.lib.optionalAttrs (system != "aarch64-linux")
         (import ./android { inherit pkgs netbird-src android-client; }));

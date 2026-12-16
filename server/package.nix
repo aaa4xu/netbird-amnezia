@@ -1,11 +1,9 @@
-{ pkgs, netbird-src }:
+{ pkgs, netbird-server-src }:
 
 pkgs.buildGo126Module (finalAttrs: {
   pname = "netbird-server";
-  version = "dev-${builtins.substring 0 7 netbird-src.rev}-awg";
-  src = netbird-src;
-  patches = [ ../netbird/patches/management-awg-profile.patch ];
-  patchFlags = [ "-p1" "--fuzz=0" ];
+  version = "dev-${builtins.substring 0 7 netbird-server-src.rev}-awg";
+  src = netbird-server-src;
   vendorHash = import ../netbird/vendor-hash.nix;
   subPackages = [ "combined" ];
   env.CGO_ENABLED = "1"; # SQLite
