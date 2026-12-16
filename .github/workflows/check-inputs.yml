@@ -26,14 +26,10 @@ jobs:
         with:
           persist-credentials: false
 
-      - uses: docker://nixos/nix:2.36.0@sha256:746280551ddc1c72177d1a597c05eacac86dfaa18d5d649bf86411278bcd5470
-        env:
-          NIX_CONFIG: |
-            experimental-features = nix-command flakes
-            access-tokens = github.com=${{ github.token }}
-        with:
-          entrypoint: nix
-          args: flake update netbird --flake path:.
+      - uses: ./.github/actions/setup-nix
+
+      - name: Update the NetBird lock
+        run: nix flake update netbird --flake path:.
 
       - id: candidate
         env:
@@ -57,9 +53,9 @@ jobs:
 
       - name: Check both patch sets, refresh Go dependencies and build the AAR
         if: steps.candidate.outputs.changed == 'true'
-        uses: ./.github/actions/android-nix-cache
-        with:
-          task: update
+        run: |
+          bash ci/update-go-hash.sh
+          nix build --no-link --no-update-lock-file path:.#android-aar path:.#android-client-release.mavenRepo
 
       - id: files
         if: steps.candidate.outputs.changed == 'true'

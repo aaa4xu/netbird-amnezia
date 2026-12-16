@@ -18,16 +18,12 @@ jobs:
       - name: Test Android enrollment dialog handling
         run: python3 -B -m unittest discover -s ci/e2e
 
+      - uses: ./.github/actions/setup-nix
+
       - name: Build the E2E image with the server, Linux userspace peer and kernel VM
-        env:
-          NIX_CONFIG: |
-            experimental-features = nix-command flakes
-            access-tokens = github.com=${{ github.token }}
         run: |
-          set -o pipefail
-          docker run --rm --env NIX_CONFIG -v "$GITHUB_WORKSPACE:/src:ro" -w /src \
-            --entrypoint bash nixos/nix:2.36.0@sha256:746280551ddc1c72177d1a597c05eacac86dfaa18d5d649bf86411278bcd5470 \
-            -ec 'nix build --max-jobs 1 --impure --file ci/e2e/image.nix -o /tmp/image; cat /tmp/image' | docker load
+          image=$(nix build --max-jobs 1 --impure --file ci/e2e/image.nix --no-link --print-out-paths)
+          docker load --input "$image"
 
       - uses: actions/download-artifact@v4
         with:
