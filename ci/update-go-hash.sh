@@ -46,9 +46,10 @@ refresh() {
 refresh path:.#netbird.goModules netbird/vendor-hash.nix
 refresh path:.#android-aar.goProxy android/go-deps-hash.nix
 
-# Resolve the final sources again and require both consumers of the shared
-# vendor hash to agree. Never publish the output of a failed refresh.
+# The client and server now have the same fixed-output path. Rebuild the
+# server's vendor tree independently before publishing either candidate.
 nix build --no-link --no-update-lock-file path:.#netbird.goModules \
-  path:.#netbird-server.goModules path:.#android-aar.goProxy
+  path:.#android-aar.goProxy
+nix build --no-link --no-update-lock-file --rebuild path:.#netbird-server.goModules
 cp netbird/vendor-hash.nix "$checkout/netbird/vendor-hash.nix"
 cp android/go-deps-hash.nix "$checkout/android/go-deps-hash.nix"

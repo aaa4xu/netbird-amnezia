@@ -4,7 +4,7 @@ pkgs.buildGo126Module (finalAttrs: {
   pname = "nb-gateway";
   version = "dev-${builtins.substring 0 7 netbird-src.rev}-awg";
   src = netbird-src;
-  vendorHash = import ../netbird/vendor-hash.nix;
+  inherit (import ../netbird/vendor.nix netbird-src) vendorHash overrideModAttrs;
   # Keep gateway hooks out of the system clients and Android builds.
   patches = [ ./virtual.patch ];
   patchFlags = [ "-p1" "--fuzz=0" ];

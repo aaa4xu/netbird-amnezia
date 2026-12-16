@@ -15,6 +15,7 @@ let
 in
 {
   android-aar = aar;
+  android-tests = import ./tests.nix { inherit pkgs netbird-src androidHome; };
   android-client-release = import ./apk.nix { inherit pkgs android-client androidHome aar; release = true; };
   android-client = import ./apk.nix { inherit pkgs android-client androidHome aar; };
 }

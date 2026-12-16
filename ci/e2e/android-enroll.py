@@ -1,49 +1,20 @@
 """Drive the installed NetBird APK through its normal first-run UI."""
 import os
-import re
-import subprocess
+from pathlib import Path
 import sys
 import time
-import xml.etree.ElementTree as ET
+
+from emulator import controls, handle_error_dialog, press, shell
 
 
-def shell(*args):
-    return subprocess.check_output(["adb", "shell", *args], text=True, timeout=15)
-
-
-def controls():
-    path = "/data/local/tmp/netbird-e2e.xml"
-    if "dumped to:" not in shell("uiautomator", "dump", path):
-        return {}
-    tree = ET.fromstring(shell("cat", path))
-    return {node.get("resource-id"): node for node in tree.iter("node")}
-
-
-def press(node):
-    x1, y1, x2, y2 = map(int, re.findall(r"\d+", node.attrib["bounds"]))
-    shell("input", "tap", str((x1 + x2) // 2), str((y1 + y2) // 2))
-
-
-def handle_error_dialog(ui, waited):
-    wait = ui.get("android:id/aerr_wait")
-    if wait is None and "android:id/aerr_close" not in ui:
-        return False
-    title = ui.get("android:id/alertTitle")
-    message = title.get("text", "") if title is not None else ""
-    # Only give a known system component one chance to recover. Never
-    # dismiss an application crash or hide a NetBird ANR behind retries.
-    if wait is not None and not waited and message.startswith(("System UI ", "Process system ")):
-        print(f"Waiting once for Android to recover: {message}", file=sys.stderr)
-        press(wait)
-        return True
-    kind = "ANR" if wait is not None else "crash"
-    raise RuntimeError(f"Android {kind} during enrollment: {message or 'unknown process'}")
+_diagnostics = os.getenv("E2E_DIAGNOSTICS")
+waited = bool(_diagnostics and Path(_diagnostics, "system-wait").exists())
 
 
 def wait_for(resource, *, reveal_setup_key=False):
+    global waited
     prefix = "io.netbird.client:id/"
     deadline = time.monotonic() + 40
-    waited = False
     while time.monotonic() < deadline:
         ui = controls()
         if handle_error_dialog(ui, waited):

@@ -23,20 +23,10 @@ outside=$network-outside
 probe=$network-probe
 installed=false
 if [[ -n ${E2E_DIAGNOSTICS:-} ]]; then mkdir -p "$E2E_DIAGNOSTICS"; fi
-android_diagnostics() {
-  local dir=${E2E_DIAGNOSTICS:-$work}
-  timeout 10 adb logcat -d -b events -s am_anr am_crash > "$dir/events.log" || true
-  timeout 10 adb shell dumpsys activity lastanr > "$dir/last-anr.log" || true
-  timeout 10 adb shell dumpsys activity exit-info "$app" > "$dir/exit-info.log" || true
-  if [[ -n ${E2E_DIAGNOSTICS:-} && ! -e $dir/credentials-entered ]]; then
-    timeout 10 adb exec-out screencap -p > "$dir/screen.png" || true
-  fi
-  tail -n 10 "$dir/events.log" >&2 || true
-}
 cleanup() {
   result=$?
   if (( result != 0 )); then
-    if $installed; then android_diagnostics; fi
+    if $installed; then bash "$(dirname "$0")/android-diagnostics.sh" "${E2E_DIAGNOSTICS:-$work}"; fi
     for container in "$server" "$linux" "$kernel" "$gateway" "$phone" "$probe"; do
       "$engine" container inspect "$container" >/dev/null 2>&1 || continue
       echo "Logs for $container" >&2
@@ -150,7 +140,7 @@ adb shell wm dismiss-keyguard
 adb shell pm set-permission-flags com.android.inputmethod.latin android.permission.READ_CONTACTS user-fixed
 adb shell settings put secure show_ime_with_hard_keyboard 0
 adb shell am start -W -n "$app/.MainActivity"
-SETUP_KEY="$SETUP_KEY" python3 "$(dirname "$0")/android-enroll.py" "$url"
+SETUP_KEY="$SETUP_KEY" python3 -B "$(dirname "$0")/android-enroll.py" "$url"
 
 all_online() {
   api "${auth[@]}" "$url/api/peers" > "$work/peers.json" &&
