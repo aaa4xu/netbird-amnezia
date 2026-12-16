@@ -171,8 +171,8 @@ index 514363e..8343fe4 100644
 +// AmneziaProfile is the shared AWG 3.1 wire format for one overlay.
 +message AmneziaProfile {
 +  bytes header_protection_key = 1;
-+  // Four disjoint ranges, represented by the first of 256 consecutive values.
-+  repeated fixed32 header_starts = 2;
++  reserved 2;
++  reserved "header_starts";
 +  uint32 padding = 3;
 +  uint32 junk_count = 4;
 +  uint32 junk_min = 5;

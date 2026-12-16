@@ -8,13 +8,11 @@ import (
 	awgctrl "github.com/Jipok/wgctrl-go"
 	awg "github.com/Jipok/wgctrl-go/wgtypes"
 	"golang.zx2c4.com/wireguard/wgctrl/wgtypes"
-
-	pb "github.com/netbirdio/netbird/shared/management/proto"
 )
 
 // Keep the existing peer lifecycle, AllowedIP mirror and stats cache. Only
 // the kernel control client and the initial Management profile differ.
-func NewAmneziaKernelConfigurer(name string, p *pb.AmneziaProfile) (*KernelConfigurer, error) {
+func NewAmneziaKernelConfigurer(name string, settings awg.Config) (*KernelConfigurer, error) {
 	client, err := awgctrl.New()
 	if err != nil {
 		return nil, err
@@ -28,17 +26,7 @@ func NewAmneziaKernelConfigurer(name string, p *pb.AmneziaProfile) (*KernelConfi
 		client.Close()
 		return nil, fmt.Errorf("%s requires AmneziaWG 3.1, got %s (%s)", name, dev.AmneziaVersion, dev.Type)
 	}
-	var headers [4]string
-	for i, start := range p.HeaderStarts {
-		headers[i] = fmt.Sprintf("%d-%d", start, start+255)
-	}
-	pad := int(p.Padding)
-	err = client.ConfigureDevice(name, awg.Config{
-		Jc: new(int(p.JunkCount)), Jmin: new(int(p.JunkMin)), Jmax: new(int(p.JunkMax)),
-		S1: &pad, S2: &pad, S3: &pad, S4: &pad,
-		H1: &headers[0], H2: &headers[1], H3: &headers[2], H4: &headers[3],
-		HeaderProtectionKey: (*[32]byte)(p.HeaderProtectionKey), RandomTrailers: &p.RandomTrailers,
-	})
+	err = client.ConfigureDevice(name, settings)
 	if err != nil {
 		client.Close()
 		return nil, fmt.Errorf("apply AmneziaWG profile to %s: %w", name, err)

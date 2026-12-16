@@ -30,8 +30,8 @@ func vmInterface(t *testing.T, kernel string) *WGIface {
 		IFaceName: "wt0", Address: addr, WGPrivKey: key.String(), MTU: 1280, WGPort: 51820,
 		Amnezia: &pb.AmneziaProfile{
 			HeaderProtectionKey: bytes.Repeat([]byte{23}, 32),
-			HeaderStarts:        []uint32{512, 1024, 2048, 4096}, Padding: 16,
-			JunkCount: 4, JunkMin: 40, JunkMax: 432, RandomTrailers: true,
+			Padding:             16,
+			JunkCount:           4, JunkMin: 40, JunkMax: 432, RandomTrailers: true,
 		},
 	})
 	require.NoError(t, err)
