@@ -4,7 +4,10 @@ package iface
 
 import (
 	"bytes"
+	"net"
+	"net/netip"
 	"testing"
+	"time"
 
 	"github.com/stretchr/testify/require"
 	"github.com/vishvananda/netlink"
@@ -47,6 +50,38 @@ func TestAmneziaVMForeignLink(t *testing.T) {
 			link, err := netlink.LinkByName("wt0")
 			require.NoError(t, err)
 			require.Equal(t, foreign.Index, link.Attrs().Index)
+		})
+	}
+}
+
+func TestAmneziaVMEndpointReset(t *testing.T) {
+	for _, kernel := range []string{"true", "false"} {
+		t.Run("kernel="+kernel, func(t *testing.T) {
+			w := vmInterface(t, kernel)
+			t.Cleanup(func() { require.NoError(t, w.Close()) })
+			require.NoError(t, w.Create())
+			remote, err := wgtypes.GeneratePrivateKey()
+			require.NoError(t, err)
+			peer := remote.PublicKey().String()
+			ips := []netip.Prefix{netip.MustParsePrefix("100.64.0.2/32")}
+			ep := &net.UDPAddr{IP: net.IPv4(127, 0, 0, 1), Port: 51821}
+			require.NoError(t, w.UpdatePeer(peer, ips, time.Second, ep, nil))
+			psk, err := wgtypes.GenerateKey()
+			require.NoError(t, err)
+			require.NoError(t, w.SetPresharedKey(peer, psk, true))
+			require.NoError(t, w.RemoveEndpointAddress(peer))
+			stats, err := w.FullStats()
+			require.NoError(t, err)
+			require.Len(t, stats.Peers, 1)
+			require.Nil(t, stats.Peers[0].Endpoint.IP)
+			require.Len(t, stats.Peers[0].AllowedIPs, 1)
+			require.Equal(t, ips[0].String(), stats.Peers[0].AllowedIPs[0].String())
+			// A reconnect with a Rosenpass-managed key supplies no replacement.
+			require.NoError(t, w.UpdatePeer(peer, ips, time.Second, ep, nil))
+			stats, err = w.FullStats()
+			require.NoError(t, err)
+			require.Len(t, stats.Peers, 1)
+			require.True(t, stats.Peers[0].PresharedKey == [32]byte(psk), "lost rotated PSK")
 		})
 	}
 }

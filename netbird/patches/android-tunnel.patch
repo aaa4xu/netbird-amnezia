@@ -94,37 +94,33 @@ index afe1300..e53ba50 100644
  
  package configurer
  
-@@ -139,6 +139,10 @@ func (c *KernelConfigurer) RemoveEndpointAddress(peerKey string) error {
+@@ -139,7 +139,9 @@
  		return err
  	}
  
-+	return c.clearPeerEndpoint(peerKeyParsed, nil)
-+}
-+
-+func (c *KernelConfigurer) clearPeerEndpoint(peerKeyParsed wgtypes.Key, psk *wgtypes.Key) error {
- 	allowedIPs, err := c.peerAllowedIPs(peerKeyParsed)
+-	allowedIPs, err := c.peerAllowedIPs(peerKeyParsed)
++	// Rosenpass may have rotated the PSK since UpdatePeer. Snapshot the
++	// device before removing the peer, and abort if the read failed.
++	peer, err := c.getPeer(peerKeyParsed)
  	if err != nil {
  		return err
-@@ -150,11 +154,12 @@ func (c *KernelConfigurer) RemoveEndpointAddress(peerKey string) error {
  	}
- 
- 	if err := c.configure(wgtypes.Config{Peers: []wgtypes.PeerConfig{removePeerCfg}}); err != nil {
--		return fmt.Errorf("remove peer %s from interface %s: %w", peerKey, c.deviceName, err)
-+		return fmt.Errorf("remove peer %s from interface %s: %w", peerKeyParsed, c.deviceName, err)
- 	}
+@@ -155,7 +157,8 @@
  
  	reAddPeerCfg := wgtypes.PeerConfig{
  		PublicKey:         peerKeyParsed,
-+		PresharedKey:      psk,
- 		AllowedIPs:        prefixesToIPNets(allowedIPs),
+-		AllowedIPs:        prefixesToIPNets(allowedIPs),
++		PresharedKey:      &peer.PresharedKey,
++		AllowedIPs:        peer.AllowedIPs,
  		ReplaceAllowedIPs: true,
  	}
-@@ -163,7 +168,7 @@ func (c *KernelConfigurer) RemoveEndpointAddress(peerKey string) error {
+ 
+@@ -163,7 +166,7 @@
  		c.allowedIPs.forget(peerKeyParsed)
  		return fmt.Errorf(
  			"re-add peer %s to interface %s with allowed IPs %v: %w",
 -			peerKey, c.deviceName, allowedIPs, err,
-+			peerKeyParsed, c.deviceName, allowedIPs, err,
++			peerKey, c.deviceName, peer.AllowedIPs, err,
  		)
  	}
  
