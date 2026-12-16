@@ -18,9 +18,21 @@ server=$network-server
 linux=$network-linux
 kernel=$network-kernel
 installed=false
+if [[ -n ${E2E_DIAGNOSTICS:-} ]]; then mkdir -p "$E2E_DIAGNOSTICS"; fi
+android_diagnostics() {
+  local dir=${E2E_DIAGNOSTICS:-$work}
+  timeout 10 adb logcat -d -b events -s am_anr am_crash > "$dir/events.log" || true
+  timeout 10 adb shell dumpsys activity lastanr > "$dir/last-anr.log" || true
+  timeout 10 adb shell dumpsys activity exit-info "$app" > "$dir/exit-info.log" || true
+  if [[ -n ${E2E_DIAGNOSTICS:-} && ! -e $dir/credentials-entered ]]; then
+    timeout 10 adb exec-out screencap -p > "$dir/screen.png" || true
+  fi
+  tail -n 10 "$dir/events.log" >&2 || true
+}
 cleanup() {
   result=$?
   if (( result != 0 )); then
+    if $installed; then android_diagnostics; fi
     "$engine" logs --tail 40 "$server" >&2 || true
     "$engine" logs --tail 40 "$linux" >&2 || true
     "$engine" logs --tail 80 "$kernel" >&2 || true
@@ -105,7 +117,8 @@ kernel_ip=$(kernel_peer netbird status -4 | tr -d '\r\n')
 userspace_peer ping -I wt0 -c 1 -W 12 "$kernel_ip"
 "$engine" logs "$linux" 2>&1 | grep -E 'reinjected lazy handshake \([5-9] datagrams\)' >/dev/null
 
-adb install -g "$apk"
+# Wait for the full APK to be available before the cold start under KVM load.
+adb install --no-incremental -g "$apk"
 installed=true
 adb shell appops set "$app" ACTIVATE_VPN allow
 adb shell input keyevent KEYCODE_WAKEUP
