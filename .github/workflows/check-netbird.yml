@@ -1,0 +1,28 @@
+name: Check NetBird releases
+
+on:
+  schedule:
+    - cron: '37 */8 * * *'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+  issues: write
+
+concurrency: check-netbird-releases
+
+jobs:
+  check:
+    if: github.ref == 'refs/heads/main'
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    strategy:
+      fail-fast: false
+      matrix:
+        component: [netbird, android-client]
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with: { ref: main, persist-credentials: false }
+      - run: python3 ci/check_release.py ${{ matrix.component }}
+        env:
+          GH_TOKEN: ${{ github.token }}
