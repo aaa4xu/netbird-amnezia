@@ -140,7 +140,7 @@ adb shell wm dismiss-keyguard
 adb shell pm set-permission-flags com.android.inputmethod.latin android.permission.READ_CONTACTS user-fixed
 adb shell settings put secure show_ime_with_hard_keyboard 0
 adb shell am start -W -n "$app/.MainActivity"
-SETUP_KEY="$SETUP_KEY" python3 -B "$(dirname "$0")/android-enroll.py" "$url"
+SETUP_KEY="$SETUP_KEY" python3 "$(dirname "$0")/android-enroll.py" "$url"
 
 all_online() {
   api "${auth[@]}" "$url/api/peers" > "$work/peers.json" &&

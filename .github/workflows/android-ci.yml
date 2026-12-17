@@ -25,13 +25,11 @@ jobs:
         run: python3 -B -m unittest discover -s ci
 
       - uses: ./.github/actions/setup-nix
-        with:
-          android: android-client-release
+        with: { android: android-client-release }
 
       - name: Prepare vendored Go modules for the Android tests
         uses: ./.github/actions/nix-dependency
-        with:
-          target: android-tests.goModules
+        with: { target: android-tests.goModules }
 
       - name: Build release APK with offline Gradle
         run: bash ci/build-android.sh apk
@@ -70,8 +68,7 @@ jobs:
 
       - name: Prepare shared Go modules for Linux, Management and Gateway
         uses: ./.github/actions/nix-dependency
-        with:
-          target: netbird.goModules
+        with: { target: netbird.goModules }
 
       - name: Build the E2E image with NetBird, the kernel VM, Gateway and AmneziaWG
         run: |
@@ -106,8 +103,7 @@ jobs:
 
       - name: Run Amnezia Go tests on Android
         uses: ./.github/actions/android-test
-        with:
-          suite: android
+        with: { suite: android }
 
   e2e:
     needs: [build, e2e-image]

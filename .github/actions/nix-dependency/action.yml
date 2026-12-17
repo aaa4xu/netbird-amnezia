@@ -1,52 +1,33 @@
 name: Prepare a Nix dependency
 description: Restore one exact Nix output, or build and save it independently of later jobs.
 inputs:
-  target:
-    description: Flake package attribute
-    required: true
+  target: { description: Flake package attribute, required: true }
 runs:
   using: composite
   steps:
     - id: plan
       shell: bash
-      env:
-        TARGET: ${{ inputs.target }}
-      run: |
-        output=$(python3 ci/nix_retry.py "$TARGET" eval --no-update-lock-file --raw "path:.#$TARGET.outPath")
-        [[ $output == /nix/store/* ]]
-        echo "output=$output" >> "$GITHUB_OUTPUT"
-        echo "key=netbird-nix-v1-${output##*/}" >> "$GITHUB_OUTPUT"
-        echo "dir=$RUNNER_TEMP/${output##*/}" >> "$GITHUB_OUTPUT"
+      env: { TARGET: "${{ inputs.target }}" }
+      run: python3 ci/nix_retry.py plan >> "$GITHUB_OUTPUT"
 
     - id: restore
       uses: actions/cache/restore@caa296126883cff596d87d8935842f9db880ef25 # v5
       continue-on-error: true
       with:
-        path: ${{ steps.plan.outputs.dir }}
-        key: ${{ steps.plan.outputs.key }}
+        path: ${{ runner.temp }}/${{ steps.plan.outputs.name }}
+        key: netbird-nix-v1-${{ steps.plan.outputs.name }}
 
-    - name: Materialize dependency
+    - id: prepare
       shell: bash
       env:
         TARGET: ${{ inputs.target }}
         OUTPUT: ${{ steps.plan.outputs.output }}
-        CACHE_DIR: ${{ steps.plan.outputs.dir }}
         CACHE_HIT: ${{ steps.restore.outputs.cache-hit }}
-      run: bash ci/nix-dependency.sh
-
-    - id: export
-      if: steps.restore.outputs.cache-hit != 'true'
-      continue-on-error: true
-      shell: bash
-      env:
-        OUTPUT: ${{ steps.plan.outputs.output }}
-        CACHE_DIR: ${{ steps.plan.outputs.dir }}
-      # actions/cache already compresses the archive.
-      run: nix copy --to "file://$CACHE_DIR?compression=none" "$OUTPUT"
+      run: python3 ci/nix_retry.py prepare >> "$GITHUB_OUTPUT"
 
     - uses: actions/cache/save@caa296126883cff596d87d8935842f9db880ef25 # v5
-      if: steps.export.outcome == 'success'
+      if: steps.prepare.outputs.save == 'true'
       continue-on-error: true
       with:
-        path: ${{ steps.plan.outputs.dir }}
-        key: ${{ steps.plan.outputs.key }}
+        path: ${{ runner.temp }}/${{ steps.plan.outputs.name }}
+        key: netbird-nix-v1-${{ steps.plan.outputs.name }}

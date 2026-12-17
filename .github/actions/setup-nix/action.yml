@@ -1,9 +1,7 @@
 name: Set up Nix
 description: Install upstream Nix and optionally prepare the Android dependencies.
 inputs:
-  android:
-    description: Android flake package to prepare, if building an APK
-    default: ''
+  android: { description: Optional Android flake package, default: '' }
 runs:
   using: composite
   steps:
@@ -13,20 +11,14 @@ runs:
         install_sha256: 8388dfd4d3c3a0c2dc79f764d453eafcc244255f47c93c1958f4775af22f0353
         enable_kvm: false
 
-    - name: Prepare Android Go dependencies
+    - uses: ./.github/actions/nix-dependency
       if: inputs.android != ''
-      uses: ./.github/actions/nix-dependency
-      with:
-        target: android-aar.goProxy
+      with: { target: android-aar.goProxy }
 
-    - name: Build Android AAR offline
+    - uses: ./.github/actions/nix-dependency
       if: inputs.android != ''
-      uses: ./.github/actions/nix-dependency
-      with:
-        target: android-aar
+      with: { target: android-aar }
 
-    - name: Prepare Maven repository
+    - uses: ./.github/actions/nix-dependency
       if: inputs.android != ''
-      uses: ./.github/actions/nix-dependency
-      with:
-        target: ${{ inputs.android }}.mavenRepo
+      with: { target: "${{ inputs.android }}.mavenRepo" }

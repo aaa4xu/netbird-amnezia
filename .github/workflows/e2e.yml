@@ -50,5 +50,4 @@ jobs:
 
       - name: Test Android, both Linux backends and AmneziaWG via Gateway on one NetBird network
         uses: ./.github/actions/android-test
-        with:
-          suite: e2e
+        with: { suite: e2e }

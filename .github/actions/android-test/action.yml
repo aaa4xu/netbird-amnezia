@@ -1,14 +1,11 @@
 name: Test on a healthy Android emulator
 description: Start a second clean AVD only after a boot or readiness failure.
 inputs:
-  suite:
-    description: android (Go tests) or e2e (cross-platform)
-    required: true
+  suite: { description: android (Go tests) or e2e (cross-platform), required: true }
 runs:
   using: composite
   steps:
-    - name: Start emulator and run tests
-      id: first
+    - id: first
       continue-on-error: true
       uses: reactivecircus/android-emulator-runner@4c44018e59b437e86cdfc41da381398f93ed8808 # v2
       env:
@@ -20,20 +17,17 @@ runs:
         profile: pixel_4
         avd-name: check-1
         emulator-boot-timeout: 240
-        pre-emulator-launch-script: bash ci/run-emulator.sh boot
-        script: bash ci/run-emulator.sh run
+        pre-emulator-launch-script: python3 ci/e2e/android-enroll.py --emulator boot
+        script: python3 ci/e2e/android-enroll.py --emulator "$SUITE"
 
-    - name: Require an emulator startup failure for a retry
-      id: decide
+    - id: decide
       if: ${{ !cancelled() && steps.first.outcome == 'failure' }}
       shell: bash
-      env:
-        E2E_DIAGNOSTICS: ${{ runner.temp }}/android-check/1
-      run: bash ci/run-emulator.sh retry
+      env: { E2E_DIAGNOSTICS: "${{ runner.temp }}/android-check/1" }
+      run: python3 ci/e2e/android-enroll.py --emulator retry
 
-    - name: Use a new emulator and ADB port
-      id: second
-      if: steps.decide.outputs.retry == 'true'
+    - id: second
+      if: steps.decide.outcome == 'success'
       uses: reactivecircus/android-emulator-runner@4c44018e59b437e86cdfc41da381398f93ed8808 # v2
       env:
         E2E_DIAGNOSTICS: ${{ runner.temp }}/android-check/2
@@ -45,26 +39,19 @@ runs:
         avd-name: check-2
         emulator-boot-timeout: 240
         emulator-port: 5556
-        pre-emulator-launch-script: bash ci/run-emulator.sh boot
-        script: bash ci/run-emulator.sh run
+        pre-emulator-launch-script: python3 ci/e2e/android-enroll.py --emulator boot
+        script: python3 ci/e2e/android-enroll.py --emulator "$SUITE"
 
     - name: Record Android result
       if: ${{ !cancelled() }}
       shell: bash
       env:
         SUITE: ${{ inputs.suite }}
-        RETRIED: ${{ steps.decide.outputs.retry }}
-        FIRST: ${{ steps.first.outcome }}
-        SECOND: ${{ steps.second.outcome }}
+        RESULT: ${{ steps.decide.outcome == 'success' && steps.second.outcome || steps.first.outcome }}
+        RETRIES: ${{ steps.decide.outcome == 'success' && 1 || 0 }}
       run: |
-        result=$FIRST
-        retries=0
-        if [[ $RETRIED == true ]]; then
-          result=$SECOND
-          retries=1
-        fi
-        echo "- $SUITE · $result · emulator retries $retries" >> "$GITHUB_STEP_SUMMARY"
-        [[ $result == success ]]
+        echo "- $SUITE · $RESULT · emulator retries $RETRIES" >> "$GITHUB_STEP_SUMMARY"
+        [[ $RESULT == success ]]
 
     - uses: actions/upload-artifact@v4
       if: ${{ !cancelled() && steps.first.outcome == 'failure' }}

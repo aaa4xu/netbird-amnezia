@@ -1,5 +1,5 @@
-"""Exercise dependency recovery without accessing remote services or sleeping."""
-from contextlib import redirect_stderr, redirect_stdout
+"""Exercise dependency recovery without network access or sleeping."""
+from contextlib import redirect_stderr
 import io
 import os
 from pathlib import Path
@@ -11,35 +11,26 @@ from unittest.mock import patch
 import nix_retry
 
 
-MAVEN = """warning: HTTP error 418 from local cache
-error: Cannot build '/nix/store/deps.drv'.
-  Last 150 log lines:
-    > Could not GET 'https://repo.maven.apache.org/example.pom'.
-    > Received status code 429 from server: Too Many Requests
-    > BUILD FAILED in 5m 2s"""
-SUMDB = """gomobile: go mod tidy failed: exit status 1
-go: verifying go.mod: reading https://sum.golang.org/lookup/example:
-stream error: stream ID 505; INTERNAL_ERROR; received from peer"""
+MAVEN = "warning: HTTP error 418 from local cache\nLast 150 log lines:\n> Received status code 429 from server"
+SUMDB = "stream error: stream ID 505; INTERNAL_ERROR; received from peer"
 
 
 class RetryTest(unittest.TestCase):
-    def simulate(self, *failures):
-        # If retries are exhausted, the final success must never be reached.
+    def simulate(self, *failures, target="android-aar.goProxy"):
         runs = [subprocess.CompletedProcess([], 7, "partial", s) for s in failures]
         runs.append(subprocess.CompletedProcess([], 0, "output", ""))
-        out = io.StringIO()
-        with tempfile.TemporaryDirectory() as tmp:
-            summary = Path(tmp, "summary")
-            with patch.dict(os.environ, GITHUB_STEP_SUMMARY=str(summary)), \
-                    patch("subprocess.run", side_effect=runs) as run, \
-                    patch("random.uniform", return_value=0.25), \
-                    patch("time.sleep") as sleep, \
-                    redirect_stderr(io.StringIO()), redirect_stdout(out):
-                code = nix_retry.run("example", ["nix", "build"])
-            self.assertEqual(out.getvalue(), "output" if code == 0 else "")
-            self.assertEqual(run.call_count, sleep.call_count + 1)
+        with tempfile.TemporaryDirectory() as tmp, redirect_stderr(io.StringIO()), \
+                patch("subprocess.run", side_effect=runs) as run, patch("time.sleep") as sleep, \
+                patch("random.uniform", return_value=0.25), patch.dict(os.environ, GITHUB_STEP_SUMMARY=tmp + "/log"):
+            summary = Path(tmp, "log")
+            try:
+                self.assertEqual(nix_retry.nix(target, "build"), "output")
+                code = 0
+            except SystemExit as error:
+                code = error.code
             self.summary = summary.read_text() if summary.exists() else ""
-            return code, [c.args[0] for c in sleep.call_args_list]
+        self.assertEqual(run.call_count, sleep.call_count + 1)
+        return code, [call.args[0] for call in sleep.call_args_list]
 
     def test_schedules_and_recovery(self):
         self.assertEqual(self.simulate(), (0, []))
@@ -53,6 +44,7 @@ class RetryTest(unittest.TestCase):
         self.assertEqual(self.simulate(*([SUMDB] * 4)), (7, [5.25, 15.25, 45.25]))
 
     def test_retry_after(self):
+        self.assertEqual(self.simulate(MAVEN + "\nRetry-After: 300"), (0, [300]))
         self.assertEqual(self.simulate(MAVEN + "\nRetry-After: 75"), (0, [75.25]))
         self.assertEqual(self.simulate(MAVEN + "\nretry-after: invalid"), (0, [60.25]))
         self.assertEqual(self.simulate(MAVEN + "\nRetry-After: 600"), (7, []))
@@ -63,40 +55,36 @@ class RetryTest(unittest.TestCase):
                       "404 Not Found", "HTTP 401 Unauthorized"):
             with self.subTest(error=error):
                 self.assertEqual(self.simulate(MAVEN + "\n" + error), (7, []))
+        self.assertEqual(self.simulate(SUMDB, target="android-aar"), (7, []))
         self.assertEqual(self.simulate("HTTP error 503\nLast 25 log lines:\n> syntax error"),
                          (7, []))
         self.assertEqual(self.simulate("Could not find org.example:missing:1"), (7, []))
         self.assertEqual(self.simulate("read timed out", "invalid version"), (7, [5.25]))
 
 
+@patch.dict(os.environ, RUNNER_TEMP="/tmp")
 class CacheTest(unittest.TestCase):
-    def prepare(self, hit, broken=False, target="android-aar.goProxy"):
-        with tempfile.TemporaryDirectory() as tmp:
-            command = Path(tmp, "nix")
-            command.write_text('#!/bin/sh\necho "$*" >> "$TRACE"\n'
-                               'if [ "$1" = copy ]; then exit "$COPY_EXIT"; fi\n')
-            command.chmod(0o755)
-            env = dict(os.environ, PATH=tmp + os.pathsep + os.environ["PATH"],
-                       CACHE_DIR=tmp, OUTPUT="/nix/store/test-output", TARGET=target,
-                       GITHUB_STEP_SUMMARY=f"{tmp}/summary", TRACE=f"{tmp}/trace",
-                       CACHE_HIT=hit, COPY_EXIT="1" if broken else "0")
-            subprocess.run(["bash", Path(__file__).with_name("nix-dependency.sh")],
-                           env=env, capture_output=True, check=True)
-            return Path(env["TRACE"]).read_text().splitlines(), Path(env["GITHUB_STEP_SUMMARY"]).read_text()
+    def setUp(self):
+        self.copy = patch("subprocess.call", return_value=0).start()
+        self.build = patch.object(nix_retry, "nix").start()
+        self.report = patch.object(nix_retry, "report").start()
+        self.addCleanup(patch.stopall)
 
     def test_exact_restore(self):
-        commands, summary = self.prepare("true")
-        self.assertEqual(len(commands), 1)
-        self.assertTrue(commands[0].startswith("copy --from file://"))
-        self.assertTrue(commands[0].endswith(" /nix/store/test-output"))
-        self.assertNotIn("--no-check-sigs", commands[0])
-        self.assertIn("cache hit", summary)
+        for target in ("android-aar.goProxy", "android-aar"):
+            self.assertFalse(nix_retry.prepare(target, "/nix/store/output", True))
+            args = self.copy.call_args.args[0]
+            self.assertEqual(args[:4], ["nix", "copy", "--from", "file:///tmp/output"])
+            self.assertEqual(args[-1], "/nix/store/output")
+            self.assertEqual("--no-check-sigs" in args, target == "android-aar")
+            self.assertIn("cache hit", self.report.call_args.args[0])
+            self.build.assert_not_called()
 
     def test_partial_missing_or_corrupt_cache_falls_back_to_build(self):
-        for hit in ("", "false", "true"):
-            with self.subTest(hit=hit):
-                commands, summary = self.prepare(hit, broken=True)
-                self.assertEqual(len(commands), 2 if hit == "true" else 1)
-                self.assertTrue(commands[-1].startswith("build "))
-                self.assertIn("path:.#android-aar.goProxy", commands[-1])
-                self.assertIn("cache miss", summary)
+        for hit, status in [(True, 1), (False, 1), (False, 0)]:
+            self.copy.return_value = status
+            save = nix_retry.prepare("android-aar.goProxy", "/nix/store/output", hit)
+            self.assertEqual(self.copy.call_args.args[0][2], "--from" if hit else "--to")
+            self.assertEqual(self.build.call_args.args[-1], "path:.#android-aar.goProxy")
+            self.assertIn("cache miss", self.report.call_args.args[0])
+            self.assertEqual(save, status == 0)
