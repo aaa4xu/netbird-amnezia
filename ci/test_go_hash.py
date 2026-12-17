@@ -41,11 +41,12 @@ case "$*" in
     echo "         specified: $ANDROID_HASH" >&2
     echo "            got:    $hash" >&2
     exit 1 ;;
-  'build --no-link --no-update-lock-file path:.#netbird.goModules path:.#netbird-server.goModules path:.#android-aar.goProxy')
-    [[ $MODE != verify ]] || exit 1
+  'build --no-link --no-update-lock-file path:.#netbird.goModules path:.#android-aar.goProxy')
     [[ $MODE != hit ]] || exit 0
     [[ $(cat android/go-deps-hash.nix) == "\"$ANDROID_HASH\"" ]]
     [[ $(cat netbird/vendor-hash.nix) == "\"$VENDOR_HASH\"" ]] ;;
+  'build --no-link --no-update-lock-file --rebuild path:.#netbird-server.goModules')
+    [[ $MODE != verify ]] ;;
   *) exit 2 ;;
 esac
 """

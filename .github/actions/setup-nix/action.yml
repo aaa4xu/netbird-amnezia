@@ -1,5 +1,7 @@
-name: Set up Nix and Magic Nix Cache
-description: Install upstream Nix on the runner and reuse Nix outputs through GitHub Actions Cache.
+name: Set up Nix
+description: Install upstream Nix and optionally prepare the Android dependencies.
+inputs:
+  android: { description: Optional Android flake package, default: '' }
 runs:
   using: composite
   steps:
@@ -9,8 +11,14 @@ runs:
         install_sha256: 8388dfd4d3c3a0c2dc79f764d453eafcc244255f47c93c1958f4775af22f0353
         enable_kvm: false
 
-    - uses: DeterminateSystems/magic-nix-cache-action@84c0677f58dcedf3b91f8223ce36a9ea5b3c84b7 # v15
-      with:
-        use-gha-cache: enabled
-        use-flakehub: disabled
-        diagnostic-endpoint: ""
+    - uses: ./.github/actions/nix-dependency
+      if: inputs.android != ''
+      with: { target: android-aar.goProxy }
+
+    - uses: ./.github/actions/nix-dependency
+      if: inputs.android != ''
+      with: { target: android-aar }
+
+    - uses: ./.github/actions/nix-dependency
+      if: inputs.android != ''
+      with: { target: "${{ inputs.android }}.mavenRepo" }

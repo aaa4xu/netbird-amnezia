@@ -4,7 +4,7 @@ pkgs.buildGo126Module (finalAttrs: {
   pname = "netbird";
   version = "dev-${builtins.substring 0 7 netbird-src.rev}-awg";
   src = netbird-src;
-  vendorHash = import ../netbird/vendor-hash.nix;
+  inherit (import ../netbird/vendor.nix netbird-src) vendorHash overrideModAttrs;
   subPackages = [ "client" ];
   env.CGO_ENABLED = "0";
   tags = [ "netgo" "osusergo" ];

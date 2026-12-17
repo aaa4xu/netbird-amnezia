@@ -49,20 +49,5 @@ jobs:
         run: sudo chmod a+rw /dev/kvm
 
       - name: Test Android, both Linux backends and AmneziaWG via Gateway on one NetBird network
-        uses: reactivecircus/android-emulator-runner@4c44018e59b437e86cdfc41da381398f93ed8808 # v2
-        with:
-          api-level: 35
-          arch: x86_64
-          profile: pixel_4
-          script: E2E_DIAGNOSTICS="$RUNNER_TEMP/android-e2e" bash ci/e2e/run.sh apk/test.apk
-
-      - uses: actions/upload-artifact@v4
-        if: failure()
-        with:
-          name: android-e2e-diagnostics
-          path: |
-            ${{ runner.temp }}/android-e2e/*.log
-            ${{ runner.temp }}/android-e2e/*.png
-          if-no-files-found: ignore
-          retention-days: 3
-          overwrite: true
+        uses: ./.github/actions/android-test
+        with: { suite: e2e }

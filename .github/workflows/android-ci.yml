@@ -14,24 +14,33 @@ concurrency:
 
 jobs:
   build:
+    timeout-minutes: 60
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
         with:
           persist-credentials: false
 
-      - name: Test the manual Go hash refresh offline
-        run: python3 -B ci/test_go_hash.py
+      - name: Test dependency fetching, caching and Go hash refresh offline
+        run: python3 -B -m unittest discover -s ci
 
       - uses: ./.github/actions/setup-nix
+        with: { android: android-client-release }
 
-      - name: Build release APK and Android test binaries
-        run: bash ci/build-android.sh
+      - name: Prepare vendored Go modules for the Android tests
+        uses: ./.github/actions/nix-dependency
+        with: { target: android-tests.goModules }
+
+      - name: Build release APK with offline Gradle
+        run: bash ci/build-android.sh apk
+
+      - name: Build Android test binaries offline
+        run: bash ci/build-android.sh tests
 
       - uses: actions/upload-artifact@v4
         with:
           name: android-test-binaries
-          path: out/tests/*.test
+          path: ${{ runner.temp }}/out/tests/*.test
           if-no-files-found: error
           retention-days: 1
           overwrite: true
@@ -39,7 +48,7 @@ jobs:
       - uses: actions/upload-artifact@v4
         with:
           name: unsigned-apk
-          path: out/netbird-release.apk
+          path: ${{ runner.temp }}/out/netbird-release.apk
           compression-level: 0
           if-no-files-found: error
           overwrite: true
@@ -52,10 +61,14 @@ jobs:
         with:
           persist-credentials: false
 
-      - name: Test Android enrollment dialog handling
+      - name: Test emulator health, recovery and enrollment offline
         run: python3 -B -m unittest discover -s ci/e2e
 
       - uses: ./.github/actions/setup-nix
+
+      - name: Prepare shared Go modules for Linux, Management and Gateway
+        uses: ./.github/actions/nix-dependency
+        with: { target: netbird.goModules }
 
       - name: Build the E2E image with NetBird, the kernel VM, Gateway and AmneziaWG
         run: |
@@ -88,11 +101,9 @@ jobs:
       - name: Enable emulator acceleration
         run: sudo chmod a+rw /dev/kvm
 
-      - uses: reactivecircus/android-emulator-runner@4c44018e59b437e86cdfc41da381398f93ed8808 # v2
-        with:
-          api-level: 35
-          arch: x86_64
-          script: bash ci/run-android-tests.sh tests
+      - name: Run Amnezia Go tests on Android
+        uses: ./.github/actions/android-test
+        with: { suite: android }
 
   e2e:
     needs: [build, e2e-image]

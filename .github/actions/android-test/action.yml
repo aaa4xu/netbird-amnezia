@@ -1,0 +1,65 @@
+name: Test on a healthy Android emulator
+description: Start a second clean AVD only after a boot or readiness failure.
+inputs:
+  suite: { description: android (Go tests) or e2e (cross-platform), required: true }
+runs:
+  using: composite
+  steps:
+    - id: first
+      continue-on-error: true
+      uses: reactivecircus/android-emulator-runner@4c44018e59b437e86cdfc41da381398f93ed8808 # v2
+      env:
+        E2E_DIAGNOSTICS: ${{ runner.temp }}/android-check/1
+        SUITE: ${{ inputs.suite }}
+      with:
+        api-level: 35
+        arch: x86_64
+        profile: pixel_4
+        avd-name: check-1
+        emulator-boot-timeout: 240
+        pre-emulator-launch-script: python3 ci/e2e/android-enroll.py --emulator boot
+        script: python3 ci/e2e/android-enroll.py --emulator "$SUITE"
+
+    - id: decide
+      if: ${{ !cancelled() && steps.first.outcome == 'failure' }}
+      shell: bash
+      env: { E2E_DIAGNOSTICS: "${{ runner.temp }}/android-check/1" }
+      run: python3 ci/e2e/android-enroll.py --emulator retry
+
+    - id: second
+      if: steps.decide.outcome == 'success'
+      uses: reactivecircus/android-emulator-runner@4c44018e59b437e86cdfc41da381398f93ed8808 # v2
+      env:
+        E2E_DIAGNOSTICS: ${{ runner.temp }}/android-check/2
+        SUITE: ${{ inputs.suite }}
+      with:
+        api-level: 35
+        arch: x86_64
+        profile: pixel_4
+        avd-name: check-2
+        emulator-boot-timeout: 240
+        emulator-port: 5556
+        pre-emulator-launch-script: python3 ci/e2e/android-enroll.py --emulator boot
+        script: python3 ci/e2e/android-enroll.py --emulator "$SUITE"
+
+    - name: Record Android result
+      if: ${{ !cancelled() }}
+      shell: bash
+      env:
+        SUITE: ${{ inputs.suite }}
+        RESULT: ${{ steps.decide.outcome == 'success' && steps.second.outcome || steps.first.outcome }}
+        RETRIES: ${{ steps.decide.outcome == 'success' && 1 || 0 }}
+      run: |
+        echo "- $SUITE · $RESULT · emulator retries $RETRIES" >> "$GITHUB_STEP_SUMMARY"
+        [[ $RESULT == success ]]
+
+    - uses: actions/upload-artifact@v4
+      if: ${{ !cancelled() && steps.first.outcome == 'failure' }}
+      with:
+        name: android-${{ inputs.suite }}-diagnostics
+        path: |
+          ${{ runner.temp }}/android-check/**/*.log
+          ${{ runner.temp }}/android-check/**/*.png
+        if-no-files-found: ignore
+        retention-days: 3
+        overwrite: true

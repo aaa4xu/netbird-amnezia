@@ -3,7 +3,7 @@ pkgs.buildGo126Module {
   pname = "netbird-awg-iface-tests";
   version = netbird-src.rev;
   src = netbird-src;
-  vendorHash = import ../netbird/vendor-hash.nix;
+  inherit (import ../netbird/vendor.nix netbird-src) vendorHash overrideModAttrs;
   env.CGO_ENABLED = "0";
   buildPhase = ''
     runHook preBuild
