@@ -1,0 +1,9 @@
+#!/bin/sh
+set -e
+
+if [ "$1" = configure ] && [ -d /run/systemd/system ]; then
+    systemctl daemon-reload
+    if [ -n "${2:-}" ] && systemctl is-active --quiet netbird.service; then
+        deb-systemd-invoke restart netbird.service
+    fi
+fi

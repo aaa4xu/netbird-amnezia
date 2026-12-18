@@ -1,4 +1,4 @@
-name: Build Android APK
+name: Build Android APK and Debian packages
 
 on: workflow_dispatch
 
@@ -6,6 +6,9 @@ permissions:
   contents: read
 
 jobs:
+  deb:
+    uses: ./.github/workflows/build-deb.yml
+
   build:
     runs-on: ubuntu-latest
     steps:

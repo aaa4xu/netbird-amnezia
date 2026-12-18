@@ -1,0 +1,70 @@
+name: Debian packages
+
+on:
+  workflow_call:
+    inputs:
+      release:
+        type: boolean
+        default: false
+
+permissions:
+  contents: read
+
+jobs:
+  package:
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - { arch: amd64, runner: ubuntu-24.04 }
+          - { arch: arm64, runner: ubuntu-24.04-arm }
+    runs-on: ${{ matrix.runner }}
+    timeout-minutes: 40
+    env:
+      ARCH: ${{ matrix.arch }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+
+      - uses: ./.github/actions/setup-nix
+
+      - uses: ./.github/actions/nix-dependency
+        with: { target: netbird.goModules }
+
+      - name: Package the Linux client
+        run: |
+          export RELEASE_CODE=0
+          if [[ ${{ inputs.release }} == true ]]; then
+            RELEASE_CODE=$((10000 + GITHUB_RUN_NUMBER))
+          fi
+          out=$(nix build --no-update-lock-file --no-link --print-out-paths --impure --expr '
+            let project = builtins.getFlake ("path:" + toString ./.);
+            in (builtins.getAttr builtins.currentSystem project.packages).netbird-deb.overrideAttrs {
+              releaseCode = builtins.getEnv "RELEASE_CODE";
+            }')
+          cp "$out/netbird-amnezia_$ARCH.deb" .
+          upstream=$(jq -r '.nodes.netbird.original.ref | sub("^refs/tags/v"; "")' flake.lock)
+          test "$(dpkg-deb -f "netbird-amnezia_$ARCH.deb" Version)" = "$upstream+awg.$RELEASE_CODE"
+
+      - name: Install, start and remove the native package
+        run: |
+          deb="./netbird-amnezia_$ARCH.deb"
+          test "$(dpkg --print-architecture)" = "$ARCH"
+          test "$(dpkg-deb -f "$deb" Architecture)" = "$ARCH"
+          sudo apt-get install -y --no-remove "$deb"
+          netbird version | grep -Fx "dev-$(jq -r '.nodes.netbird.locked.rev[:7]' flake.lock)-awg"
+          sudo systemctl enable --now netbird.service
+          sudo timeout 30 bash -c 'until netbird status; do sleep 1; done'
+          sudo systemctl is-active netbird.service
+          sudo apt-get purge -y netbird-amnezia
+          test ! -e /usr/bin/netbird
+          test ! -L /etc/systemd/system/multi-user.target.wants/netbird.service
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: deb-${{ matrix.arch }}
+          path: netbird-amnezia_${{ matrix.arch }}.deb
+          compression-level: 0
+          if-no-files-found: error
+          overwrite: true
