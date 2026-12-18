@@ -20,16 +20,16 @@
     "netbird": {
       "flake": false,
       "locked": {
-        "lastModified": 1797008128,
-        "narHash": "sha256-2YULryoX6N0mqUV6hGZ2ThXb/0i4RPntmjA27CbihCU=",
+        "lastModified": 1797514812,
+        "narHash": "sha256-XNaP3e31k7KJhheHUU0s37l9INj3FRqK+N19H1hEYL8=",
         "owner": "netbirdio",
         "repo": "netbird",
-        "rev": "27ae3fa4dd0a6de7e9ace81dffa3b87d6de74c31",
+        "rev": "4e4ed365f7691babb7a44d5d5be85a70784ea8a9",
         "type": "github"
       },
       "original": {
         "owner": "netbirdio",
-        "ref": "refs/tags/v0.85.1",
+        "ref": "refs/tags/v0.85.2",
         "repo": "netbird",
         "type": "github"
       }

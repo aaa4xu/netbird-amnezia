@@ -5,7 +5,7 @@
     nixpkgs.url = "github:NixOS/nixpkgs/nixos-unstable";
 
     netbird = {
-      url = "github:netbirdio/netbird/refs/tags/v0.85.1";
+      url = "github:netbirdio/netbird/refs/tags/v0.85.2";
       flake = false;
     };
 
