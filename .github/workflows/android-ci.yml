@@ -13,6 +13,10 @@ concurrency:
   cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 jobs:
+  deb:
+    uses: ./.github/workflows/build-deb.yml
+    with: { release: true }
+
   build:
     timeout-minutes: 60
     runs-on: ubuntu-latest
@@ -115,7 +119,7 @@ jobs:
 
   prerelease:
     if: github.event_name == 'push' && github.ref == 'refs/heads/main'
-    needs: [android-tests, e2e]
+    needs: [android-tests, e2e, deb]
     runs-on: ubuntu-latest
     environment: android-prerelease
     permissions:
@@ -148,6 +152,14 @@ jobs:
             --out netbird.apk netbird-release.apk
           "$tools/apksigner" verify netbird.apk
 
+      - uses: actions/download-artifact@v4
+        with:
+          name: deb-amd64
+
+      - uses: actions/download-artifact@v4
+        with:
+          name: deb-arm64
+
       - name: Publish prerelease
         env:
           GH_TOKEN: ${{ github.token }}
@@ -160,6 +172,7 @@ jobs:
           elif [[ $draft == false ]]; then
             exit 0
           fi
-          sha256sum netbird.apk > SHA256SUMS
-          gh release upload "$tag" netbird.apk SHA256SUMS --clobber
+          assets=(netbird.apk netbird-amnezia_amd64.deb netbird-amnezia_arm64.deb)
+          sha256sum "${assets[@]}" > SHA256SUMS
+          gh release upload "$tag" "${assets[@]}" SHA256SUMS --clobber
           gh release edit "$tag" --draft=false --prerelease

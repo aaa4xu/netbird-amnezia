@@ -1,4 +1,4 @@
-# Android CI
+# Android and Debian CI
 
 ## Updating NetBird manually
 
@@ -27,9 +27,10 @@ AmneziaWG and nixpkgs are pinned independently.
 ## Nix cache
 
 The [shared setup action](../.github/actions/setup-nix/action.yml) installs
-Nix 2.36.0 directly on the runner for the Android and E2E image builds.
-Magic Nix Cache stores individual Nix outputs in GitHub Actions Cache with
-FlakeHub disabled. Docker still loads and runs the E2E image.
+Nix 2.36.0 directly on the runner for Android, Debian and E2E image builds.
+The [dependency action](../.github/actions/nix-dependency/action.yml)
+stores individual Nix outputs in GitHub Actions Cache. Docker loads and
+runs the E2E image.
 
 Cache entries written by a PR are scoped to that PR. A cache miss
 falls back to a normal Nix build. The release APK includes the run number,
@@ -44,7 +45,7 @@ and the Android Go tests compile separately in `nix develop`.
   `ANDROID_KEY_PASSWORD`. Use the same Android signing key across releases.
   Restrict this environment to the `main` branch.
 
-Android CI starts two builds in parallel. `build` produces the unsigned release
+Android CI starts the builds in parallel. `build` produces the unsigned release
 APK and Go test binaries. `e2e-image` builds the Docker image and uploads the
 gzip archive as a one-day artifact. Android Go tests can start as soon as
 `build` succeeds. The [cross-platform E2E workflow](../.github/workflows/e2e.yml)
@@ -53,12 +54,20 @@ signs a test copy of the APK. If either build fails, the required E2E check
 fails before downloading artifacts or starting an emulator. Each test job
 uses its own emulator.
 
-On a push to `main`, the prerelease job requires both tests before it signs the
-APK and publishes it with its SHA-256 checksum as a GitHub prerelease.
+The [Debian workflow](../.github/workflows/build-deb.yml) builds
+`netbird-deb` on native amd64 and arm64 Ubuntu runners. Each runner installs
+the package, starts the service, queries the daemon and purges the package.
+See the [Linux instructions](../linux/README.md) for installation.
+
+On a push to `main`, the prerelease job waits for both Debian packages,
+Android tests and E2E before signing the APK. It publishes the APK, both
+packages and one `SHA256SUMS` file as a GitHub prerelease.
 The tag and version name are `android-<versionCode>`, with `versionCode` equal
 to 10000 plus the Android CI run number. Retry the original failed run to
-complete the same release. The manual **Build Android APK** workflow still
-produces a debug APK without signing secrets.
+complete the same release. Debian versions use `<NetBird version>+awg.<versionCode>`.
+The manual **Build Android APK and Debian packages** workflow produces a debug
+APK and both packages with the local version suffix `+awg.0` without signing
+secrets or publishing a release.
 
 ## Server, Linux and Android end-to-end test
 

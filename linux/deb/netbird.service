@@ -1,0 +1,13 @@
+[Unit]
+Description=NetBird client with AmneziaWG
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+Environment=SYSTEMD_UNIT=netbird
+ExecStart=/usr/bin/netbird service run --log-file console
+Restart=on-failure
+RestartSec=5
+
+[Install]
+WantedBy=multi-user.target

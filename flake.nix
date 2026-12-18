@@ -57,6 +57,10 @@
       { inherit netbird-src netbird-server-src; }
       // nixpkgs.lib.optionalAttrs pkgs.stdenv.hostPlatform.isLinux {
         netbird = import ./linux/package.nix { inherit pkgs netbird-src; };
+        netbird-deb = import ./linux/deb {
+          inherit pkgs;
+          inherit (self.packages.${system}) netbird;
+        };
         nb-gateway = import ./gateway/package.nix { inherit pkgs netbird-src; };
         netbird-server = import ./server/package.nix { inherit pkgs netbird-server-src; };
       }
