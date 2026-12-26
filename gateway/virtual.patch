@@ -79,12 +79,10 @@
  }
 --- a/client/embed/embed.go
 +++ b/client/embed/embed.go
-@@ -311,7 +311,7 @@
- 		connectOpts = append(connectOpts, internal.WithInMemoryState())
+@@ -323,5 +323,5 @@
  	}
  	client := internal.NewConnectClient(ctx, c.config, c.recorder, connectOpts...)
 -	client.SetSyncResponsePersistence(true)
 +	client.SetSyncResponsePersistence(false)
  
  	// either startup error (permanent backoff err) or nil err (successful engine up)
- 	// TODO: make after-startup backoff err available
