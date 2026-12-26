@@ -1,0 +1,11 @@
+--- a/tool/src/main/java/io/netbird/client/tool/NetworkChangeNotifier.java
++++ b/tool/src/main/java/io/netbird/client/tool/NetworkChangeNotifier.java
+@@ -39,7 +39,3 @@
+     @Override
+-    public void setInterfaceIP(String ip) {
+-    }
+-
+-    @Override
+-    public void setInterfaceIPv6(String ip) {
++    public void setInterfaceIP(String ip, String ipv6) {
+     }

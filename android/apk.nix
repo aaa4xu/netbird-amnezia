@@ -11,6 +11,10 @@ let
   common = {
     version = android-client.shortRev;
     src = android-client;
+    # v0.6.5 implements the old split interface-address callback; NetBird v0.86
+    # merged it into one call. This is the Java change from android-client #322.
+    patches = [ ./patches/network-change-listener.patch ];
+    patchFlags = [ "-p1" "--fuzz=0" ];
     releaseCode = "10000";
     nativeBuildInputs = [ pkgs.jdk17_headless ];
     JAVA_HOME = pkgs.jdk17_headless.home;
